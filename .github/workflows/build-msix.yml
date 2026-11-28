@@ -22,61 +22,41 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v2
-
       - name: Build x64 MSIX
         shell: pwsh
         run: |
-          msbuild.exe Exoplanetes/Exoplanetes.csproj `
-            /t:Restore `
-            /p:Configuration=Release `
-            /p:Platform=x64 `
-            /p:RuntimeIdentifier=win-x64 `
-            /p:EnableMsixTooling=true
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          msbuild.exe Exoplanetes/Exoplanetes.csproj `
-            /t:Build `
-            /p:Configuration=Release `
-            /p:Platform=x64 `
-            /p:RuntimeIdentifier=win-x64 `
-            /p:EnableMsixTooling=true `
-            /p:GenerateAppxPackageOnBuild=true `
-            /p:UapAppxPackageBuildMode=SideloadOnly `
-            /p:AppxBundle=Never `
-            /p:AppxPackageDir="$PWD\AppPackages\x64"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build Exoplanetes/Exoplanetes.csproj `
+            -c Release `
+            -p:Platform=x64 `
+            -p:RuntimeIdentifier=win-x64 `
+            -p:EnableMsixTooling=true `
+            -p:GenerateAppxPackageOnBuild=true `
+            -p:UapAppxPackageBuildMode=SideloadOnly `
+            -p:AppxBundle=Never `
+            -p:AppxSymbolPackageEnabled=false `
+            -p:AppxPackageDir="$PWD/AppPackages/x64/"
 
       - name: Build ARM64 MSIX
         shell: pwsh
         run: |
-          msbuild.exe Exoplanetes/Exoplanetes.csproj `
-            /t:Restore `
-            /p:Configuration=Release `
-            /p:Platform=ARM64 `
-            /p:RuntimeIdentifier=win-arm64 `
-            /p:EnableMsixTooling=true
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-          msbuild.exe Exoplanetes/Exoplanetes.csproj `
-            /t:Build `
-            /p:Configuration=Release `
-            /p:Platform=ARM64 `
-            /p:RuntimeIdentifier=win-arm64 `
-            /p:EnableMsixTooling=true `
-            /p:GenerateAppxPackageOnBuild=true `
-            /p:UapAppxPackageBuildMode=SideloadOnly `
-            /p:AppxBundle=Never `
-            /p:AppxPackageDir="$PWD\AppPackages\ARM64"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet build Exoplanetes/Exoplanetes.csproj `
+            -c Release `
+            -p:Platform=ARM64 `
+            -p:RuntimeIdentifier=win-arm64 `
+            -p:EnableMsixTooling=true `
+            -p:GenerateAppxPackageOnBuild=true `
+            -p:UapAppxPackageBuildMode=SideloadOnly `
+            -p:AppxBundle=Never `
+            -p:AppxSymbolPackageEnabled=false `
+            -p:AppxPackageDir="$PWD/AppPackages/ARM64/"
 
       - name: Bundle x64 + ARM64 with makeappx
         shell: pwsh
         run: |
-          $x64Msix = Get-ChildItem AppPackages\x64 -Recurse -Filter *.msix | Select-Object -First 1
-          $arm64Msix = Get-ChildItem AppPackages\ARM64 -Recurse -Filter *.msix | Select-Object -First 1
+          $x64Msix = Get-ChildItem AppPackages/x64 -Recurse -Filter *.msix -ErrorAction SilentlyContinue | Select-Object -First 1
+          $arm64Msix = Get-ChildItem AppPackages/ARM64 -Recurse -Filter *.msix -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $x64Msix -or -not $arm64Msix) {
+            Get-ChildItem -Recurse -Filter *.msix | Select-Object FullName
             throw "Expected both x64 and ARM64 .msix files in AppPackages."
           }
 
