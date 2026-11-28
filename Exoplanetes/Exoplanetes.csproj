@@ -1,0 +1,69 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>Exoplanetes</RootNamespace>
+    <AssemblyName>Exoplanetes</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\exoplanetes.ico</ApplicationIcon>
+
+    <WindowsSdkPackageVersion>10.0.26100.68-preview</WindowsSdkPackageVersion>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+
+    <!-- Replace these with your Microsoft Partner Center values before Store submission -->
+    <AppxPackageIdentityName Condition="'$(AppxPackageIdentityName)' == ''">Exoplanetes.CmdPal</AppxPackageIdentityName>
+    <AppxPackagePublisher Condition="'$(AppxPackagePublisher)' == ''">CN=Exoplanetes</AppxPackagePublisher>
+    <AppxPackageVersion Condition="'$(AppxPackageVersion)' == ''">0.1.0.0</AppxPackageVersion>
+
+    <!-- Local CLI builds default EnableMsixTooling=false so building works without a full Windows SDK install.
+         Pass -p:EnableMsixTooling=true (used by GitHub Actions / Visual Studio) to produce .msix packages. -->
+    <EnableMsixTooling Condition="'$(EnableMsixTooling)' == ''">false</EnableMsixTooling>
+    <EnableCoreMrtTooling Condition="'$(EnableMsixTooling)' != 'true'">false</EnableCoreMrtTooling>
+    <ExpandPriResources Condition="'$(EnableMsixTooling)' != 'true'">false</ExpandPriResources>
+    <PublishProfile Condition="'$(EnableMsixTooling)' == 'true'">win-$(Platform).pubxml</PublishProfile>
+
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <CsWinRTAotOptimizerEnabled>true</CsWinRTAotOptimizerEnabled>
+    <CsWinRTAotWarningLevel>2</CsWinRTAotWarningLevel>
+    <WarningsNotAsErrors>IL2081;$(WarningsNotAsErrors)</WarningsNotAsErrors>
+  </PropertyGroup>
+
+  <Target Name="ConfigureNuGetWinMd" BeforeTargets="CsWinRTGenerateProjection">
+    <PropertyGroup>
+      <CsWinRTWindowsMetadata Condition="Exists('$(NuGetPackageRoot)microsoft.windows.sdk.net.ref\10.0.26100.68-preview\winmd')">$(NuGetPackageRoot)microsoft.windows.sdk.net.ref\10.0.26100.68-preview\winmd</CsWinRTWindowsMetadata>
+    </PropertyGroup>
+  </Target>
+
+  <ItemGroup>
+    <Content Include="Assets\**\*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <None Include="Package.appxmanifest">
+      <Link>AppxManifest.xml</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Manifest Include="$(ApplicationManifest)" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(EnableMsixTooling)' == 'true'">
+    <ProjectCapability Include="Msix" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.MSIX">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CommandPalette.Extensions" />
+    <PackageReference Include="Microsoft.Windows.CsWinRT" />
+    <PackageReference Include="Shmuelie.WinRTServer" />
+  </ItemGroup>
+</Project>

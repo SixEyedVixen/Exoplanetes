@@ -1,0 +1,75 @@
+name: Build MSIX Bundle
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-msixbundle:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build x64 MSIX
+        run: |
+          dotnet build Exoplanetes/Exoplanetes.csproj `
+            -c Release `
+            -p:Platform=x64 `
+            -p:EnableMsixTooling=true `
+            -p:GenerateAppxPackageOnBuild=true `
+            -p:UapAppxPackageBuildMode=StoreOnly `
+            -p:AppxBundle=Never `
+            -p:AppxPackageDir="$PWD\AppPackages\x64\"
+
+      - name: Build ARM64 MSIX
+        run: |
+          dotnet build Exoplanetes/Exoplanetes.csproj `
+            -c Release `
+            -p:Platform=ARM64 `
+            -p:EnableMsixTooling=true `
+            -p:GenerateAppxPackageOnBuild=true `
+            -p:UapAppxPackageBuildMode=StoreOnly `
+            -p:AppxBundle=Never `
+            -p:AppxPackageDir="$PWD\AppPackages\ARM64\"
+
+      - name: Bundle x64 + ARM64 with makeappx
+        shell: pwsh
+        run: |
+          $x64Msix = Get-ChildItem AppPackages\x64 -Recurse -Filter *.msix | Select-Object -First 1
+          $arm64Msix = Get-ChildItem AppPackages\ARM64 -Recurse -Filter *.msix | Select-Object -First 1
+          if (-not $x64Msix -or -not $arm64Msix) {
+            throw "Expected both x64 and ARM64 .msix files in AppPackages."
+          }
+
+          New-Item -ItemType Directory -Force -Path BundleArtifacts | Out-Null
+          @"
+          [Files]
+          "$($x64Msix.FullName)" "$($x64Msix.Name)"
+          "$($arm64Msix.FullName)" "$($arm64Msix.Name)"
+          "@ | Set-Content -Encoding UTF8 bundle_mapping.txt
+
+          $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter makeappx.exe |
+            Where-Object { $_.FullName -match '\\x64\\makeappx\.exe$' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+
+          if (-not $makeappx) {
+            throw "makeappx.exe not found on runner."
+          }
+
+          & $makeappx.FullName bundle /f bundle_mapping.txt /p "BundleArtifacts\Exoplanetes_Bundle.msixbundle"
+
+      - name: Upload MSIX Bundle Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Exoplanetes-msixbundle
+          path: BundleArtifacts\Exoplanetes_Bundle.msixbundle

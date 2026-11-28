@@ -1,0 +1,21 @@
+# .NET build artifacts
+bin/
+obj/
+publish/
+AppPackages/
+BundleArtifacts/
+*.user
+*.suo
+*.vs/
+.vsconfig
+*.msix
+*.msixbundle
+*.appx
+*.cer
+*.pfx
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
