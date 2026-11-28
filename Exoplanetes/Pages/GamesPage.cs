@@ -79,13 +79,21 @@ internal sealed partial class GamesPage : DynamicListPage
             return [];
         }
 
-        var items = new IListItem[filtered.Count + 2];
+        var items = new IListItem[filtered.Count + 3];
         for (int i = 0; i < filtered.Count; i++)
         {
             items[i] = BuildGameListItem(filtered[i]);
         }
 
-        items[filtered.Count] = new ListItem(new ManageFoldersPage(_settings, Rescan))
+        items[filtered.Count] = new ListItem(new BulkManageGamesPage(_settings, Rescan))
+        {
+            Title = "Bulk Hide / Remove Games...",
+            Subtitle = "Multi-select and hide unwanted executables or games in one batch",
+            Icon = new IconInfo("\uE762"),
+            Tags = [new Tag("Bulk")],
+        };
+
+        items[filtered.Count + 1] = new ListItem(new ManageFoldersPage(_settings, Rescan))
         {
             Title = "Configure Game Scan Folders...",
             Subtitle = BuildFoldersSummary(),
@@ -93,7 +101,7 @@ internal sealed partial class GamesPage : DynamicListPage
             Tags = [new Tag("Settings")],
         };
 
-        items[filtered.Count + 1] = new ListItem(new ManageOverridesPage(_settings, Rescan))
+        items[filtered.Count + 2] = new ListItem(new ManageOverridesPage(_settings, Rescan))
         {
             Title = "Manage Hidden & Renamed Games",
             Subtitle = BuildOverridesSummary(),
@@ -194,6 +202,7 @@ internal sealed partial class GamesPage : DynamicListPage
                 {
                     RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.H),
                 },
+                new CommandContextItem(new BulkManageGamesPage(_settings, Rescan)),
                 new CommandContextItem(new OpenInstallFolderCommand(game))
                 {
                     RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.O),

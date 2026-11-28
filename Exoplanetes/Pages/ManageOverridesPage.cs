@@ -98,10 +98,30 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
             return string.Compare(a.DisplayTitle, b.DisplayTitle, StringComparison.OrdinalIgnoreCase);
         });
 
-        var items = new IListItem[filtered.Count];
+        var hiddenEntries = entries
+            .Where(e => e.Override.Hidden)
+            .OrderBy(e => e.DisplayTitle, StringComparer.OrdinalIgnoreCase)
+            .Select(e => (e.HistoryKey, e.DisplayTitle, e.StoreLabel))
+            .ToList();
+
+        var hasBulkRestore = hiddenEntries.Count > 1;
+        var items = new IListItem[filtered.Count + (hasBulkRestore ? 1 : 0)];
+        int offset = 0;
+        if (hasBulkRestore)
+        {
+            items[0] = new ListItem(new BulkRestoreChecklistPage(hiddenEntries, RefreshAll))
+            {
+                Title = string.Format(CultureInfo.InvariantCulture, "Bulk Restore Hidden Games ({0})...", hiddenEntries.Count),
+                Subtitle = "Check multiple hidden items to restore them all at once",
+                Icon = new IconInfo("\uE73A"),
+                Tags = [new Tag("Bulk")],
+            };
+            offset = 1;
+        }
+
         for (int i = 0; i < filtered.Count; i++)
         {
-            items[i] = BuildListItem(filtered[i], active.Count);
+            items[i + offset] = BuildListItem(filtered[i], active.Count, hiddenEntries);
         }
 
         return items;
@@ -137,7 +157,10 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         }
     }
 
-    private ListItem BuildListItem(OverrideViewItem entry, int totalOverridesCount)
+    private ListItem BuildListItem(
+        OverrideViewItem entry,
+        int totalOverridesCount,
+        List<(string HistoryKey, string DisplayTitle, string StoreLabel)> hiddenEntries)
     {
         var ov = entry.Override;
         var icon = ResolveIcon(ov, entry.LiveGame);
@@ -194,6 +217,11 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         }
 
         moreCommands.Add(new CommandContextItem(new ResetSingleOverrideCommand(entry.HistoryKey, entry.OriginalTitle, RefreshAll)));
+
+        if (hiddenEntries.Count > 1)
+        {
+            moreCommands.Add(new CommandContextItem(new BulkRestoreChecklistPage(hiddenEntries, RefreshAll)));
+        }
 
         if (totalOverridesCount > 1)
         {

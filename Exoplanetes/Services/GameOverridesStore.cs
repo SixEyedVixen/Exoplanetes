@@ -91,64 +91,92 @@ internal static class GameOverridesStore
 
     public static void SetHidden(GameEntry game, bool hidden)
     {
+        SetHiddenBulk([game], hidden);
+    }
+
+    public static void SetHiddenBulk(IEnumerable<GameEntry> games, bool hidden)
+    {
         lock (FileLock)
         {
             var overrides = ReadCore();
-            overrides.TryGetValue(game.HistoryKey, out var existing);
+            var changed = false;
 
-            var updated = new GameOverride
+            foreach (var game in games)
             {
-                Hidden = hidden,
-                CustomTitle = NormalizeOptionalText(existing?.CustomTitle),
-                CustomIconPath = NormalizeIconPath(existing?.CustomIconPath),
-                OriginalTitle = NormalizeOptionalText(existing?.OriginalTitle) ?? game.Title,
-                StoreLabel = NormalizeOptionalText(existing?.StoreLabel) ?? game.StoreLabel,
-            };
+                overrides.TryGetValue(game.HistoryKey, out var existing);
 
-            if (updated.IsEmpty)
-            {
-                overrides.Remove(game.HistoryKey);
+                var updated = new GameOverride
+                {
+                    Hidden = hidden,
+                    CustomTitle = NormalizeOptionalText(existing?.CustomTitle),
+                    CustomIconPath = NormalizeIconPath(existing?.CustomIconPath),
+                    OriginalTitle = NormalizeOptionalText(existing?.OriginalTitle) ?? game.Title,
+                    StoreLabel = NormalizeOptionalText(existing?.StoreLabel) ?? game.StoreLabel,
+                };
+
+                if (updated.IsEmpty)
+                {
+                    changed |= overrides.Remove(game.HistoryKey);
+                }
+                else
+                {
+                    overrides[game.HistoryKey] = updated;
+                    changed = true;
+                }
             }
-            else
-            {
-                overrides[game.HistoryKey] = updated;
-            }
 
-            WriteCore(overrides);
+            if (changed)
+            {
+                WriteCore(overrides);
+            }
         }
     }
 
     public static void SetHiddenByKey(string historyKey, bool hidden)
     {
-        if (string.IsNullOrWhiteSpace(historyKey))
-        {
-            return;
-        }
+        SetHiddenByKeysBulk([historyKey], hidden);
+    }
 
+    public static void SetHiddenByKeysBulk(IEnumerable<string> historyKeys, bool hidden)
+    {
         lock (FileLock)
         {
             var overrides = ReadCore();
-            if (!overrides.TryGetValue(historyKey, out var existing))
+            var changed = false;
+
+            foreach (var historyKey in historyKeys)
             {
-                if (!hidden)
+                if (string.IsNullOrWhiteSpace(historyKey))
                 {
-                    return;
+                    continue;
                 }
 
-                existing = new GameOverride();
+                if (!overrides.TryGetValue(historyKey, out var existing))
+                {
+                    if (!hidden)
+                    {
+                        continue;
+                    }
+
+                    existing = new GameOverride();
+                }
+
+                existing.Hidden = hidden;
+                if (existing.IsEmpty)
+                {
+                    changed |= overrides.Remove(historyKey);
+                }
+                else
+                {
+                    overrides[historyKey] = existing;
+                    changed = true;
+                }
             }
 
-            existing.Hidden = hidden;
-            if (existing.IsEmpty)
+            if (changed)
             {
-                overrides.Remove(historyKey);
+                WriteCore(overrides);
             }
-            else
-            {
-                overrides[historyKey] = existing;
-            }
-
-            WriteCore(overrides);
         }
     }
 
