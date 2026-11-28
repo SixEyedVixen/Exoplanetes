@@ -22,18 +22,13 @@ public sealed partial class ExoplanetesCommandsProvider : CommandProvider
         _commands = [
             new CommandItem(_gamesPage)
             {
-                Title = "Games",
+                Title = "Exoplanetes",
                 Subtitle = "Search and launch Steam, Epic Games, and local games",
                 MoreCommands = [
                     new CommandContextItem(new ManageFoldersPage(_settingsManager, _gamesPage.Rescan)),
                     new CommandContextItem(new RescanGamesCommand(_gamesPage.Rescan)),
                     new CommandContextItem(_settingsManager.Settings.SettingsPage),
                 ],
-            },
-            new CommandItem(new ManageFoldersPage(_settingsManager, _gamesPage.Rescan))
-            {
-                Title = "Configure Game Scan Folders",
-                Subtitle = "Choose local folders, Steam, and Epic sources to scan",
             },
         ];
     }
