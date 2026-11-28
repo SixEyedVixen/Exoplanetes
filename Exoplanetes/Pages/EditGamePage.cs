@@ -1,0 +1,321 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Exoplanetes.Models;
+using Exoplanetes.Services;
+using Microsoft.CommandPalette.Extensions;
+using Microsoft.CommandPalette.Extensions.Toolkit;
+using Windows.System;
+
+namespace Exoplanetes.Pages;
+
+internal sealed class EditGameFormPayload
+{
+    public string? CustomTitle { get; set; }
+    public string? CustomIconPath { get; set; }
+    public string? Hidden { get; set; }
+}
+
+internal sealed class EditGameFormData
+{
+    public string OriginalTitle { get; set; } = string.Empty;
+    public string StoreLabel { get; set; } = string.Empty;
+    public string LaunchTarget { get; set; } = string.Empty;
+    public string CustomTitle { get; set; } = string.Empty;
+    public string CustomIconPath { get; set; } = string.Empty;
+    public string Hidden { get; set; } = "false";
+}
+
+[JsonSerializable(typeof(EditGameFormPayload))]
+[JsonSerializable(typeof(EditGameFormData))]
+internal sealed partial class EditGameFormJsonContext : JsonSerializerContext;
+
+internal sealed partial class EditGamePage : ContentPage
+{
+    private readonly GameEntry _game;
+    private readonly string _originalTitle;
+    private readonly Action _onSaved;
+    private readonly EditGameForm _form;
+
+    public EditGamePage(GameEntry game, Action onSaved, string? originalTitle = null)
+    {
+        _game = game;
+        var existing = GameOverridesStore.Get(game.HistoryKey);
+        _originalTitle = GameOverridesStore.NormalizeOptionalText(existing?.OriginalTitle)
+            ?? GameOverridesStore.NormalizeOptionalText(originalTitle)
+            ?? game.Title;
+        _onSaved = onSaved;
+        _form = new EditGameForm(game, _originalTitle, onSaved);
+
+        Icon = new IconInfo("\uE70F");
+        Title = string.Format(CultureInfo.InvariantCulture, "Edit: {0}", _originalTitle);
+        Name = "Edit / Configure Game...";
+        RefreshCommands();
+    }
+
+    public override IContent[] GetContent()
+    {
+        _form.RefreshData();
+        RefreshCommands();
+        return [_form];
+    }
+
+    private void RefreshForm()
+    {
+        _form.RefreshData();
+        RefreshCommands();
+        RaiseItemsChanged();
+    }
+
+    private void RefreshCommands()
+    {
+        var isHidden = GameOverridesStore.Get(_game.HistoryKey)?.Hidden == true;
+        Commands = [
+            new CommandContextItem(new BrowseCustomIconCommand(_game, _originalTitle, RefreshForm, _onSaved))
+            {
+                RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.B),
+            },
+            new CommandContextItem(new ToggleHideGameCommand(_game, _originalTitle, isHidden, _onSaved)),
+            new CommandContextItem(new ResetGameOverrideCommand(_game.HistoryKey, _originalTitle, _onSaved)),
+        ];
+    }
+}
+
+internal sealed partial class EditGameForm : FormContent
+{
+    private readonly GameEntry _game;
+    private readonly string _originalTitle;
+    private readonly Action _onSaved;
+
+    public EditGameForm(GameEntry game, string originalTitle, Action onSaved)
+    {
+        _game = game;
+        _originalTitle = originalTitle;
+        _onSaved = onSaved;
+
+        TemplateJson = """
+        {
+            "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+            "type": "AdaptiveCard",
+            "version": "1.6",
+            "body": [
+                {
+                    "type": "TextBlock",
+                    "text": "Edit / Configure Game",
+                    "weight": "Bolder",
+                    "size": "Medium"
+                },
+                {
+                    "type": "TextBlock",
+                    "text": "Rename this game, choose a custom icon, or hide unwanted executables. Use 'Browse Custom Icon...' from the bottom-right Actions menu (Ctrl+B) to pick an icon or image file.",
+                    "wrap": true,
+                    "isSubtle": true
+                },
+                {
+                    "type": "TextBlock",
+                    "text": "${StoreLabel}  •  ${OriginalTitle}\n${LaunchTarget}",
+                    "wrap": true,
+                    "isSubtle": true,
+                    "size": "Small"
+                },
+                {
+                    "type": "Input.Text",
+                    "id": "CustomTitle",
+                    "label": "Custom display name (leave blank for default)",
+                    "placeholder": "${OriginalTitle}",
+                    "value": "${CustomTitle}"
+                },
+                {
+                    "type": "Input.Text",
+                    "id": "CustomIconPath",
+                    "label": "Custom icon path (.ico, .png, .jpg, .exe — leave blank for default)",
+                    "placeholder": "Paste a file path or use 'Browse Custom Icon...' in Actions",
+                    "value": "${CustomIconPath}"
+                },
+                {
+                    "type": "Input.Toggle",
+                    "id": "Hidden",
+                    "title": "Hide / Remove from Exoplanetes",
+                    "value": "${Hidden}"
+                }
+            ],
+            "actions": [
+                {
+                    "type": "Action.Submit",
+                    "title": "Save Changes"
+                }
+            ]
+        }
+        """;
+
+        RefreshData();
+    }
+
+    public void RefreshData()
+    {
+        var existing = GameOverridesStore.Get(_game.HistoryKey);
+        var data = new EditGameFormData
+        {
+            OriginalTitle = existing?.OriginalTitle ?? _originalTitle,
+            StoreLabel = existing?.StoreLabel ?? _game.StoreLabel,
+            LaunchTarget = _game.LaunchTarget,
+            CustomTitle = existing?.CustomTitle ?? string.Empty,
+            CustomIconPath = existing?.CustomIconPath ?? string.Empty,
+            Hidden = existing?.Hidden == true ? "true" : "false",
+        };
+
+        DataJson = JsonSerializer.Serialize(data, EditGameFormJsonContext.Default.EditGameFormData);
+    }
+
+    public override CommandResult SubmitForm(string payload)
+    {
+        var parsed = JsonSerializer.Deserialize(payload, EditGameFormJsonContext.Default.EditGameFormPayload);
+        if (parsed is null)
+        {
+            return CommandResult.KeepOpen();
+        }
+
+        var customTitle = GameOverridesStore.NormalizeOptionalText(parsed.CustomTitle);
+        var customIconPath = GameOverridesStore.NormalizeIconPath(parsed.CustomIconPath);
+        if (!string.IsNullOrEmpty(customIconPath) && !File.Exists(customIconPath))
+        {
+            new ToastStatusMessage(string.Format(
+                CultureInfo.InvariantCulture,
+                "Custom icon file not found: {0}",
+                customIconPath)).Show();
+            return CommandResult.KeepOpen();
+        }
+
+        var isHidden = bool.TryParse(parsed.Hidden, out var parsedHidden) && parsedHidden;
+        var updated = new GameOverride
+        {
+            Hidden = isHidden,
+            CustomTitle = customTitle,
+            CustomIconPath = customIconPath,
+            OriginalTitle = _originalTitle,
+            StoreLabel = _game.StoreLabel,
+        };
+
+        GameOverridesStore.Save(_game.HistoryKey, updated);
+        _onSaved();
+
+        if (updated.IsEmpty)
+        {
+            new ToastStatusMessage(string.Format(
+                CultureInfo.InvariantCulture,
+                "Reset \"{0}\" to default.",
+                _originalTitle)).Show();
+        }
+        else if (isHidden)
+        {
+            new ToastStatusMessage(string.Format(
+                CultureInfo.InvariantCulture,
+                "Hid \"{0}\" from Exoplanetes.",
+                customTitle ?? _originalTitle)).Show();
+        }
+        else
+        {
+            new ToastStatusMessage(string.Format(
+                CultureInfo.InvariantCulture,
+                "Saved changes for \"{0}\".",
+                customTitle ?? _originalTitle)).Show();
+        }
+
+        return CommandResult.GoBack();
+    }
+}
+
+internal sealed partial class BrowseCustomIconCommand : InvokableCommand
+{
+    private readonly GameEntry _game;
+    private readonly string _originalTitle;
+    private readonly Action _refreshForm;
+    private readonly Action _onChanged;
+
+    public override string Name => "Browse Custom Icon...";
+    public override IconInfo Icon => new("\uEB9F");
+
+    public BrowseCustomIconCommand(GameEntry game, string originalTitle, Action refreshForm, Action onChanged)
+    {
+        _game = game;
+        _originalTitle = originalTitle;
+        _refreshForm = refreshForm;
+        _onChanged = onChanged;
+    }
+
+    public override CommandResult Invoke()
+    {
+        var chosen = FolderPicker.PickIconOrImageFile("Select a custom icon (.ico, .png, .jpg, .exe)");
+        if (!string.IsNullOrWhiteSpace(chosen))
+        {
+            GameOverridesStore.SetCustomIcon(_game, chosen, _originalTitle);
+            _refreshForm();
+            _onChanged();
+            new ToastStatusMessage(string.Format(
+                CultureInfo.InvariantCulture,
+                "Updated custom icon: {0}",
+                Path.GetFileName(chosen))).Show();
+        }
+
+        return CommandResult.KeepOpen();
+    }
+}
+
+internal sealed partial class ToggleHideGameCommand : InvokableCommand
+{
+    private readonly GameEntry _game;
+    private readonly string _originalTitle;
+    private readonly bool _isHidden;
+    private readonly Action _onChanged;
+
+    public override string Name => _isHidden ? "Restore to Exoplanetes" : "Hide / Remove from Exoplanetes";
+    public override IconInfo Icon => new(_isHidden ? "\uE890" : "\uED1A");
+
+    public ToggleHideGameCommand(GameEntry game, string originalTitle, bool isHidden, Action onChanged)
+    {
+        _game = game;
+        _originalTitle = originalTitle;
+        _isHidden = isHidden;
+        _onChanged = onChanged;
+    }
+
+    public override CommandResult Invoke()
+    {
+        var nextHidden = !_isHidden;
+        GameOverridesStore.SetHidden(_game, nextHidden);
+        _onChanged();
+        new ToastStatusMessage(string.Format(
+            CultureInfo.InvariantCulture,
+            nextHidden ? "Hid \"{0}\" from Exoplanetes." : "Restored \"{0}\" to Exoplanetes.",
+            _originalTitle)).Show();
+        return CommandResult.GoBack();
+    }
+}
+
+internal sealed partial class ResetGameOverrideCommand : InvokableCommand
+{
+    private readonly string _historyKey;
+    private readonly string _displayTitle;
+    private readonly Action _onChanged;
+
+    public override string Name => "Reset to Default";
+    public override IconInfo Icon => new("\uE7A7");
+
+    public ResetGameOverrideCommand(string historyKey, string displayTitle, Action onChanged)
+    {
+        _historyKey = historyKey;
+        _displayTitle = displayTitle;
+        _onChanged = onChanged;
+    }
+
+    public override CommandResult Invoke()
+    {
+        GameOverridesStore.Remove(_historyKey);
+        _onChanged();
+        new ToastStatusMessage(string.Format(
+            CultureInfo.InvariantCulture,
+            "Reset \"{0}\" to default.",
+            _displayTitle)).Show();
+        return CommandResult.GoBack();
+    }
+}

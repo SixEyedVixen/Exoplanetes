@@ -6,7 +6,7 @@ namespace Exoplanetes.Services;
 
 internal static class GameScanner
 {
-    public static IReadOnlyList<GameEntry> ScanAll(SettingsManager settings)
+    public static IReadOnlyList<GameEntry> ScanUnfiltered(SettingsManager settings)
     {
         var results = new List<GameEntry>();
 
@@ -39,6 +39,44 @@ internal static class GameScanner
                 {
                     results[i] = game with { LastPlayedUnix = mergedLastPlayed };
                 }
+            }
+        }
+
+        return results;
+    }
+
+    public static IReadOnlyList<GameEntry> ScanAll(SettingsManager settings)
+    {
+        var raw = ScanUnfiltered(settings);
+        var overrides = GameOverridesStore.Read();
+        var results = new List<GameEntry>(raw.Count);
+
+        foreach (var game in raw)
+        {
+            if (overrides.TryGetValue(game.HistoryKey, out var ov))
+            {
+                if (ov.Hidden)
+                {
+                    continue;
+                }
+
+                var effectiveTitle = !string.IsNullOrWhiteSpace(ov.CustomTitle)
+                    ? ov.CustomTitle.Trim()
+                    : game.Title;
+
+                var effectiveIconPath = !string.IsNullOrWhiteSpace(ov.CustomIconPath) && File.Exists(ov.CustomIconPath)
+                    ? ov.CustomIconPath.Trim()
+                    : game.IconPath;
+
+                results.Add(game with
+                {
+                    Title = effectiveTitle,
+                    IconPath = effectiveIconPath,
+                });
+            }
+            else
+            {
+                results.Add(game);
             }
         }
 

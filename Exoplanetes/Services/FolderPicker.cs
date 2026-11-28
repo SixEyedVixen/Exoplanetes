@@ -3,15 +3,31 @@ using System.Runtime.InteropServices;
 namespace Exoplanetes.Services;
 
 /// <summary>
-/// Opens the native Windows folder picker via COM IFileOpenDialog on an STA thread.
+/// Opens native Windows folder and file pickers via COM IFileOpenDialog on an STA thread.
 /// </summary>
 internal static class FolderPicker
 {
     private const uint FOS_PICKFOLDERS = 0x00000020;
     private const uint FOS_FORCEFILESYSTEM = 0x00000040;
+    private const uint FOS_PATHMUSTEXIST = 0x00000800;
+    private const uint FOS_FILEMUSTEXIST = 0x00001000;
     private const uint SIGDN_FILESYSPATH = 0x80058000;
 
-    public static string? PickFolder(string title = "Select a local games folder to scan")
+    private static readonly (string Name, string Spec)[] IconAndImageFilters =
+    [
+        ("Icon & Image Files (*.ico;*.png;*.jpg;*.jpeg;*.exe)", "*.ico;*.png;*.jpg;*.jpeg;*.exe"),
+        ("Image Files (*.png;*.jpg;*.jpeg;*.bmp;*.webp)", "*.png;*.jpg;*.jpeg;*.bmp;*.webp"),
+        ("Icons & Executables (*.ico;*.exe)", "*.ico;*.exe"),
+        ("All Files (*.*)", "*.*"),
+    ];
+
+    public static string? PickFolder(string title = "Select a local games folder to scan") =>
+        RunFileOpenDialog(title, pickFolders: true, filters: null);
+
+    public static string? PickIconOrImageFile(string title = "Select a custom icon (.ico, .png, .jpg, .exe)") =>
+        RunFileOpenDialog(title, pickFolders: false, filters: IconAndImageFilters);
+
+    private static string? RunFileOpenDialog(string title, bool pickFolders, (string Name, string Spec)[]? filters)
     {
         string? selected = null;
         var thread = new Thread(() =>
@@ -25,11 +41,36 @@ internal static class FolderPicker
                 }
 
                 var dialog = (IFileOpenDialog)Activator.CreateInstance(dialogType)!;
+                var allocatedPtrs = new List<nint>();
                 try
                 {
                     dialog.GetOptions(out uint options);
-                    dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+                    var updatedOptions = pickFolders
+                        ? options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM
+                        : (options & ~FOS_PICKFOLDERS) | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST;
+                    dialog.SetOptions(updatedOptions);
                     dialog.SetTitle(title);
+
+                    if (!pickFolders && filters is { Length: > 0 })
+                    {
+                        var structSize = Marshal.SizeOf<ComDlgFilterSpec>();
+                        var arrayPtr = Marshal.AllocHGlobal(structSize * filters.Length);
+                        allocatedPtrs.Add(arrayPtr);
+
+                        for (int i = 0; i < filters.Length; i++)
+                        {
+                            var namePtr = Marshal.StringToHGlobalUni(filters[i].Name);
+                            var specPtr = Marshal.StringToHGlobalUni(filters[i].Spec);
+                            allocatedPtrs.Add(namePtr);
+                            allocatedPtrs.Add(specPtr);
+
+                            var spec = new ComDlgFilterSpec { Name = namePtr, Spec = specPtr };
+                            Marshal.StructureToPtr(spec, nint.Add(arrayPtr, i * structSize), fDeleteOld: false);
+                        }
+
+                        dialog.SetFileTypes((uint)filters.Length, arrayPtr);
+                        dialog.SetFileTypeIndex(1);
+                    }
 
                     int hr = dialog.Show(nint.Zero);
                     if (hr == 0)
@@ -41,6 +82,11 @@ internal static class FolderPicker
                 }
                 finally
                 {
+                    foreach (var ptr in allocatedPtrs)
+                    {
+                        Marshal.FreeHGlobal(ptr);
+                    }
+
                     Marshal.ReleaseComObject(dialog);
                 }
             }
@@ -54,6 +100,13 @@ internal static class FolderPicker
         thread.Start();
         thread.Join();
         return selected;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ComDlgFilterSpec
+    {
+        public nint Name;
+        public nint Spec;
     }
 
     [ComImport]

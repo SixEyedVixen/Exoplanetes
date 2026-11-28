@@ -1,6 +1,7 @@
 using System.Globalization;
 using Exoplanetes.Models;
 using Microsoft.Win32;
+using Windows.Graphics.Imaging;
 
 namespace Exoplanetes.Services;
 
@@ -95,7 +96,7 @@ internal static class SteamScanner
                         LaunchTarget: $"steam://rungameid/{appId}",
                         WorkingDir: installDir,
                         IconPath: FindSteamIcon(steamRoot, appId, installDir),
-                        HeroPath: FindLibraryArt(steamRoot, appId, "library_hero.jpg"),
+                        HeroPath: FindSteamHero(steamRoot, appId),
                         LastPlayedUnix: played.LastPlayed,
                         PlaytimeMinutes: played.PlaytimeMinutes));
                 }
@@ -258,11 +259,203 @@ internal static class SteamScanner
         return null;
     }
 
+    private static string? FindSteamHero(string steamRoot, uint appId) =>
+        FindLibraryArt(steamRoot, appId, "library_hero.jpg")
+        ?? FindLibraryArt(steamRoot, appId, "library_header.jpg")
+        ?? FindLibraryArt(steamRoot, appId, "header.jpg")
+        ?? FindLibraryArt(steamRoot, appId, "library_600x900.jpg");
+
     private static string? FindSteamIcon(string steamRoot, uint appId, string installDir)
     {
-        return FindLibraryArt(steamRoot, appId, "library_600x900.jpg")
-            ?? FindLibraryArt(steamRoot, appId, "header.jpg")
-            ?? FindPrimaryExeInDir(installDir);
+        return FindSquareCachedIcon(steamRoot, appId)
+            ?? FindPrimaryExeInDir(installDir)
+            ?? EnsureSquareCachedThumbnail(steamRoot, appId);
+    }
+
+    private static string? FindSquareCachedIcon(string steamRoot, uint appId)
+    {
+        var appIdStr = appId.ToString(CultureInfo.InvariantCulture);
+
+        var namedIco = Path.Combine(steamRoot, "steam", "games", $"{appIdStr}.ico");
+        if (File.Exists(namedIco))
+        {
+            return namedIco;
+        }
+
+        var cacheDir = Path.Combine(steamRoot, "appcache", "librarycache", appIdStr);
+        if (!Directory.Exists(cacheDir))
+        {
+            return null;
+        }
+
+        try
+        {
+            var candidates = Directory.EnumerateFiles(cacheDir, "*", SearchOption.TopDirectoryOnly)
+                .Where(IsHashedIconCandidate)
+                .OrderBy(GetIconExtensionPriority)
+                .ThenBy(p => p, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var candidate in candidates)
+            {
+                if (candidate.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) || IsSquareImageFile(candidate))
+                {
+                    return candidate;
+                }
+            }
+        }
+        catch
+        {
+            // Ignore unreadable cache dirs.
+        }
+
+        return null;
+    }
+
+    private static bool IsHashedIconCandidate(string path)
+    {
+        var ext = Path.GetExtension(path);
+        if (!ext.Equals(".ico", StringComparison.OrdinalIgnoreCase)
+            && !ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+            && !ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var name = Path.GetFileNameWithoutExtension(path);
+        if (name.Length != 40)
+        {
+            return false;
+        }
+
+        foreach (char c in name)
+        {
+            if (!char.IsAsciiHexDigit(c))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static int GetIconExtensionPriority(string path)
+    {
+        if (path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
+
+        if (path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+        {
+            return 1;
+        }
+
+        return 2;
+    }
+
+    private static bool IsSquareImageFile(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var decoder = BitmapDecoder.CreateAsync(stream.AsRandomAccessStream()).AsTask().GetAwaiter().GetResult();
+            return decoder.PixelWidth > 0 && decoder.PixelWidth == decoder.PixelHeight;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string? EnsureSquareCachedThumbnail(string steamRoot, uint appId)
+    {
+        var sourcePath = FindLibraryArt(steamRoot, appId, "library_600x900.jpg")
+            ?? FindLibraryArt(steamRoot, appId, "library_capsule.jpg")
+            ?? FindLibraryArt(steamRoot, appId, "library_header.jpg")
+            ?? FindLibraryArt(steamRoot, appId, "header.jpg");
+
+        if (string.IsNullOrEmpty(sourcePath))
+        {
+            return null;
+        }
+
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrEmpty(localAppData))
+        {
+            return null;
+        }
+
+        var iconsDir = Path.Combine(localAppData, "Exoplanetes", "icons");
+        var cachedPath = Path.Combine(iconsDir, $"{appId.ToString(CultureInfo.InvariantCulture)}.png");
+
+        try
+        {
+            if (File.Exists(cachedPath) && File.GetLastWriteTimeUtc(cachedPath) >= File.GetLastWriteTimeUtc(sourcePath))
+            {
+                return cachedPath;
+            }
+
+            Directory.CreateDirectory(iconsDir);
+            var tmpPath = cachedPath + ".tmp";
+
+            using (var inStream = File.OpenRead(sourcePath))
+            {
+                var decoder = BitmapDecoder.CreateAsync(inStream.AsRandomAccessStream()).AsTask().GetAwaiter().GetResult();
+                uint width = decoder.PixelWidth;
+                uint height = decoder.PixelHeight;
+                if (width == 0 || height == 0)
+                {
+                    return null;
+                }
+
+                uint minSide = Math.Min(width, height);
+                double scale = minSide > 256 ? 256.0 / minSide : 1.0;
+                uint scaledWidth = Math.Max(1u, (uint)Math.Round(width * scale));
+                uint scaledHeight = Math.Max(1u, (uint)Math.Round(height * scale));
+                uint cropSize = Math.Min(scaledWidth, scaledHeight);
+
+                var transform = new BitmapTransform
+                {
+                    ScaledWidth = scaledWidth,
+                    ScaledHeight = scaledHeight,
+                    InterpolationMode = BitmapInterpolationMode.Fant,
+                    Bounds = new BitmapBounds
+                    {
+                        X = (scaledWidth - cropSize) / 2,
+                        Y = (scaledHeight - cropSize) / 2,
+                        Width = cropSize,
+                        Height = cropSize,
+                    },
+                };
+
+                var pixelData = decoder.GetPixelDataAsync(
+                    BitmapPixelFormat.Bgra8,
+                    BitmapAlphaMode.Premultiplied,
+                    transform,
+                    ExifOrientationMode.IgnoreExifOrientation,
+                    ColorManagementMode.DoNotColorManage).AsTask().GetAwaiter().GetResult();
+
+                using var outStream = File.Create(tmpPath);
+                var encoder = BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outStream.AsRandomAccessStream())
+                    .AsTask().GetAwaiter().GetResult();
+                encoder.SetPixelData(
+                    BitmapPixelFormat.Bgra8,
+                    BitmapAlphaMode.Premultiplied,
+                    cropSize,
+                    cropSize,
+                    96,
+                    96,
+                    pixelData.DetachPixelData());
+                encoder.FlushAsync().AsTask().GetAwaiter().GetResult();
+            }
+
+            File.Move(tmpPath, cachedPath, overwrite: true);
+            return cachedPath;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static string? FindPrimaryExeInDir(string installDir)

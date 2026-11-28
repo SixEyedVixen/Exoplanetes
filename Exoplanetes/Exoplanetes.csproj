@@ -11,6 +11,7 @@
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
 
     <!-- Replace these with your Microsoft Partner Center values before Store submission -->
@@ -24,6 +25,8 @@
     <EnableCoreMrtTooling Condition="'$(EnableMsixTooling)' != 'true'">false</EnableCoreMrtTooling>
     <ExpandPriResources Condition="'$(EnableMsixTooling)' != 'true'">false</ExpandPriResources>
     <PublishProfile Condition="'$(EnableMsixTooling)' == 'true'">win-$(Platform).pubxml</PublishProfile>
+    <!-- CommandPalette.Extensions.winmd is an out-of-process interface contract with no in-proc implementation DLL (avoids APPX1707) -->
+    <AppxHarvestWinmdRegistration Condition="'$(AppxHarvestWinmdRegistration)' == '' and '$(EnableMsixTooling)' == 'true'">false</AppxHarvestWinmdRegistration>
 
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

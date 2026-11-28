@@ -6,6 +6,9 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
   build-msixbundle:
     runs-on: windows-latest
@@ -19,27 +22,54 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
       - name: Build x64 MSIX
+        shell: pwsh
         run: |
-          dotnet build Exoplanetes/Exoplanetes.csproj `
-            -c Release `
-            -p:Platform=x64 `
-            -p:EnableMsixTooling=true `
-            -p:GenerateAppxPackageOnBuild=true `
-            -p:UapAppxPackageBuildMode=StoreOnly `
-            -p:AppxBundle=Never `
-            -p:AppxPackageDir="$PWD\AppPackages\x64\"
+          msbuild.exe Exoplanetes/Exoplanetes.csproj `
+            /t:Restore `
+            /p:Configuration=Release `
+            /p:Platform=x64 `
+            /p:RuntimeIdentifier=win-x64 `
+            /p:EnableMsixTooling=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          msbuild.exe Exoplanetes/Exoplanetes.csproj `
+            /t:Build `
+            /p:Configuration=Release `
+            /p:Platform=x64 `
+            /p:RuntimeIdentifier=win-x64 `
+            /p:EnableMsixTooling=true `
+            /p:GenerateAppxPackageOnBuild=true `
+            /p:UapAppxPackageBuildMode=SideloadOnly `
+            /p:AppxBundle=Never `
+            /p:AppxPackageDir="$PWD\AppPackages\x64"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build ARM64 MSIX
+        shell: pwsh
         run: |
-          dotnet build Exoplanetes/Exoplanetes.csproj `
-            -c Release `
-            -p:Platform=ARM64 `
-            -p:EnableMsixTooling=true `
-            -p:GenerateAppxPackageOnBuild=true `
-            -p:UapAppxPackageBuildMode=StoreOnly `
-            -p:AppxBundle=Never `
-            -p:AppxPackageDir="$PWD\AppPackages\ARM64\"
+          msbuild.exe Exoplanetes/Exoplanetes.csproj `
+            /t:Restore `
+            /p:Configuration=Release `
+            /p:Platform=ARM64 `
+            /p:RuntimeIdentifier=win-arm64 `
+            /p:EnableMsixTooling=true
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          msbuild.exe Exoplanetes/Exoplanetes.csproj `
+            /t:Build `
+            /p:Configuration=Release `
+            /p:Platform=ARM64 `
+            /p:RuntimeIdentifier=win-arm64 `
+            /p:EnableMsixTooling=true `
+            /p:GenerateAppxPackageOnBuild=true `
+            /p:UapAppxPackageBuildMode=SideloadOnly `
+            /p:AppxBundle=Never `
+            /p:AppxPackageDir="$PWD\AppPackages\ARM64"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Bundle x64 + ARM64 with makeappx
         shell: pwsh
@@ -55,7 +85,7 @@ jobs:
           [Files]
           "$($x64Msix.FullName)" "$($x64Msix.Name)"
           "$($arm64Msix.FullName)" "$($arm64Msix.Name)"
-          "@ | Set-Content -Encoding UTF8 bundle_mapping.txt
+          "@ | Set-Content -Encoding utf8NoBOM bundle_mapping.txt
 
           $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter makeappx.exe |
             Where-Object { $_.FullName -match '\\x64\\makeappx\.exe$' } |
@@ -66,10 +96,36 @@ jobs:
             throw "makeappx.exe not found on runner."
           }
 
-          & $makeappx.FullName bundle /f bundle_mapping.txt /p "BundleArtifacts\Exoplanetes_Bundle.msixbundle"
+          & $makeappx.FullName bundle /f bundle_mapping.txt /p "BundleArtifacts\Exoplanetes_Bundle.msixbundle" /o
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Upload MSIX Bundle Artifact
+      - name: Build x64 Sideloadable ZIP
+        shell: pwsh
+        run: |
+          dotnet publish Exoplanetes/Exoplanetes.csproj `
+            -c Release `
+            -p:Platform=x64 `
+            -r win-x64 `
+            --self-contained true `
+            -o publish-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          New-Item -ItemType Directory -Force -Path BundleArtifacts | Out-Null
+          Compress-Archive -Path "publish-x64\*" -DestinationPath "BundleArtifacts\Exoplanetes-x64-sideload.zip" -Force
+
+      - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Exoplanetes-msixbundle
-          path: BundleArtifacts\Exoplanetes_Bundle.msixbundle
+          path: |
+            BundleArtifacts/Exoplanetes_Bundle.msixbundle
+            BundleArtifacts/Exoplanetes-x64-sideload.zip
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            BundleArtifacts/Exoplanetes_Bundle.msixbundle
+            BundleArtifacts/Exoplanetes-x64-sideload.zip
+          generate_release_notes: true

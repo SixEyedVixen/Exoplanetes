@@ -74,12 +74,12 @@ internal sealed partial class GamesPage : DynamicListPage
             ? snapshot
             : snapshot.Where(g => MatchesQuery(g, query)).ToList();
 
-        if (filtered.Count == 0 && string.IsNullOrEmpty(query))
+        if (filtered.Count == 0 && string.IsNullOrEmpty(query) && GameOverridesStore.CountNonEmpty() == 0)
         {
             return [];
         }
 
-        var items = new IListItem[filtered.Count + 1];
+        var items = new IListItem[filtered.Count + 2];
         for (int i = 0; i < filtered.Count; i++)
         {
             items[i] = BuildGameListItem(filtered[i]);
@@ -93,6 +93,14 @@ internal sealed partial class GamesPage : DynamicListPage
             Tags = [new Tag("Settings")],
         };
 
+        items[filtered.Count + 1] = new ListItem(new ManageOverridesPage(_settings, Rescan))
+        {
+            Title = "Manage Hidden & Renamed Games",
+            Subtitle = BuildOverridesSummary(),
+            Icon = new IconInfo("\uE890"),
+            Tags = [new Tag("Settings")],
+        };
+
         return items;
     }
 
@@ -102,6 +110,39 @@ internal sealed partial class GamesPage : DynamicListPage
         return folders.Count == 0
             ? "No custom local folders configured yet"
             : $"{folders.Count} local folder(s): {string.Join(", ", folders)}";
+    }
+
+    private static string BuildOverridesSummary()
+    {
+        var overrides = GameOverridesStore.Read();
+        int hiddenCount = 0;
+        int customizedCount = 0;
+        foreach (var ov in overrides.Values)
+        {
+            if (ov.IsEmpty)
+            {
+                continue;
+            }
+            if (ov.Hidden)
+            {
+                hiddenCount++;
+            }
+            if (!string.IsNullOrWhiteSpace(ov.CustomTitle) || !string.IsNullOrWhiteSpace(ov.CustomIconPath))
+            {
+                customizedCount++;
+            }
+        }
+
+        if (hiddenCount == 0 && customizedCount == 0)
+        {
+            return "No hidden or customized games";
+        }
+
+        return string.Format(
+            CultureInfo.InvariantCulture,
+            "{0} hidden, {1} renamed or custom icon",
+            hiddenCount,
+            customizedCount);
     }
 
     private static bool MatchesQuery(GameEntry game, string query)
@@ -145,11 +186,20 @@ internal sealed partial class GamesPage : DynamicListPage
             Tags = [new Tag(game.StoreLabel)],
             Details = details,
             MoreCommands = [
+                new CommandContextItem(new EditGamePage(game, Rescan))
+                {
+                    RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.E),
+                },
+                new CommandContextItem(new HideGameCommand(game, Rescan))
+                {
+                    RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.H),
+                },
                 new CommandContextItem(new OpenInstallFolderCommand(game))
                 {
                     RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.O),
                 },
                 new CommandContextItem(new ManageFoldersPage(_settings, Rescan)),
+                new CommandContextItem(new ManageOverridesPage(_settings, Rescan)),
                 new CommandContextItem(new RescanGamesCommand(Rescan))
                 {
                     RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.R),
@@ -265,6 +315,32 @@ internal sealed partial class RescanGamesCommand : InvokableCommand
     {
         _rescan();
         new ToastStatusMessage("Game library rescanned.").Show();
+        return CommandResult.KeepOpen();
+    }
+}
+
+internal sealed partial class HideGameCommand : InvokableCommand
+{
+    private readonly GameEntry _game;
+    private readonly Action _onChanged;
+
+    public override string Name => "Hide / Remove from Exoplanetes";
+    public override IconInfo Icon => new("\uED1A");
+
+    public HideGameCommand(GameEntry game, Action onChanged)
+    {
+        _game = game;
+        _onChanged = onChanged;
+    }
+
+    public override CommandResult Invoke()
+    {
+        GameOverridesStore.SetHidden(_game, true);
+        _onChanged();
+        new ToastStatusMessage(string.Format(
+            CultureInfo.InvariantCulture,
+            "Hid \"{0}\" from Exoplanetes. Restore anytime via Manage Hidden & Renamed Games.",
+            _game.Title)).Show();
         return CommandResult.KeepOpen();
     }
 }
