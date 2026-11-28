@@ -26,16 +26,3 @@ Add-AppxPackage -Register "$PWD\publish\AppxManifest.xml" -ForceApplicationShutd
 ```
 
 4. Open PowerToys Command Palette (`Win + Alt + Space`) and run **Games** or **Configure Game Scan Folders**.
-
-## Publishing to the Microsoft Store
-
-1. **Reserve your app in Partner Center:**
-   - Go to [Microsoft Partner Center](https://partner.microsoft.com/dashboard/home) → **Apps and games** → **New product** → **MSIX or PWA app**.
-   - Reserve **Exoplanetes** (or **Exoplanetes for Command Palette**) and open **Product Management → Product Identity**.
-2. **Update Identity values:**
-   - Update `Identity Name`, `Identity Publisher`, and `PublisherDisplayName` in [`Exoplanetes/Package.appxmanifest`](Exoplanetes/Package.appxmanifest).
-   - Update `AppxPackageIdentityName`, `AppxPackagePublisher`, and `AppxPackageVersion` in [`Exoplanetes/Exoplanetes.csproj`](Exoplanetes/Exoplanetes.csproj) to match.
-3. **Build the `.msixbundle`:**
-   - Push to GitHub and run the **Build MSIX Bundle** workflow in `.github/workflows/build-msix.yml` (or build locally in Visual Studio / Windows SDK with `-p:EnableMsixTooling=true -p:GenerateAppxPackageOnBuild=true` for both `x64` and `ARM64` and bundle with `makeappx.exe`).
-4. **Submit in Partner Center:**
-   - Upload the `.msixbundle`, set the Privacy Policy URL to your GitHub repo's `PRIVACY.md`, and note in **Notes for certification** that testers need **Microsoft PowerToys** with **Command Palette** enabled.
