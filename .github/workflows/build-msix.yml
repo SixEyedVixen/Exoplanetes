@@ -3,6 +3,9 @@ name: Build MSIX Bundle
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
+      - master
     tags:
       - 'v*'
 
@@ -61,11 +64,11 @@ jobs:
           }
 
           New-Item -ItemType Directory -Force -Path BundleArtifacts | Out-Null
-          @"
-          [Files]
-          "$($x64Msix.FullName)" "$($x64Msix.Name)"
-          "$($arm64Msix.FullName)" "$($arm64Msix.Name)"
-          "@ | Set-Content -Encoding utf8NoBOM bundle_mapping.txt
+          @(
+            '[Files]'
+            "`"$($x64Msix.FullName)`" `"$($x64Msix.Name)`""
+            "`"$($arm64Msix.FullName)`" `"$($arm64Msix.Name)`""
+          ) | Set-Content -Encoding utf8NoBOM bundle_mapping.txt
 
           $makeappx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter makeappx.exe |
             Where-Object { $_.FullName -match '\\x64\\makeappx\.exe$' } |

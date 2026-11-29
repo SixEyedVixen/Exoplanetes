@@ -17,7 +17,7 @@
     <!-- Replace these with your Microsoft Partner Center values before Store submission -->
     <AppxPackageIdentityName Condition="'$(AppxPackageIdentityName)' == ''">Exoplanetes.CmdPal</AppxPackageIdentityName>
     <AppxPackagePublisher Condition="'$(AppxPackagePublisher)' == ''">CN=Exoplanetes</AppxPackagePublisher>
-    <AppxPackageVersion Condition="'$(AppxPackageVersion)' == ''">0.1.0.0</AppxPackageVersion>
+    <AppxPackageVersion Condition="'$(AppxPackageVersion)' == ''">2.0.0.0</AppxPackageVersion>
 
     <!-- Local CLI builds default EnableMsixTooling=false so building works without a full Windows SDK install.
          Pass -p:EnableMsixTooling=true (used by GitHub Actions / Visual Studio) to produce .msix packages. -->
