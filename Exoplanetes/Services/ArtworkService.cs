@@ -122,10 +122,19 @@ internal static class ArtworkService
             effectiveIcon = coverPath;
         }
 
+        // Prefer IGDB wide artwork over a missing hero or one that is only a portrait/low-res fallback
+        // (Steam's 600x900 capsule or small header, an .exe icon).
         var effectiveHero = game.HeroPath;
-        if (string.IsNullOrEmpty(effectiveHero) && File.Exists(heroPath))
+        if (string.IsNullOrEmpty(effectiveHero) || !File.Exists(effectiveHero) || IsWeakHero(effectiveHero))
         {
-            effectiveHero = heroPath;
+            var igdbHero = FirstExisting(
+                heroPath,
+                Path.Combine(dir, "igdb_art_1.jpg"),
+                Path.Combine(dir, "igdb_shot_1.jpg"));
+            if (igdbHero is not null)
+            {
+                effectiveHero = igdbHero;
+            }
         }
 
         if (effectiveIcon == game.IconPath && effectiveHero == game.HeroPath)
@@ -138,6 +147,56 @@ internal static class ArtworkService
             IconPath = effectiveIcon,
             HeroPath = effectiveHero,
         };
+    }
+
+    private static bool IsWeakHero(string path)
+    {
+        var name = Path.GetFileName(path);
+        return name.Equals("library_600x900.jpg", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("header.jpg", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith("_library_600x900.jpg", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? FirstExisting(params string[] paths)
+    {
+        foreach (var p in paths)
+        {
+            if (File.Exists(p))
+            {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Cached IGDB images for the details pane: the box cover, then artworks, then screenshots.
+    /// Only checks file existence; nothing touches the network.
+    /// </summary>
+    public static (string? Cover, IReadOnlyList<string> Gallery) GetCachedIgdbImages(GameEntry game)
+    {
+        var dir = GetGameArtCacheDir(game.HistoryKey);
+        if (!Directory.Exists(dir))
+        {
+            return (null, []);
+        }
+
+        var gallery = new List<string>(8);
+        foreach (var prefix in new[] { "igdb_art_", "igdb_shot_" })
+        {
+            for (int i = 1; i <= 4; i++)
+            {
+                var file = Path.Combine(dir, $"{prefix}{i}.jpg");
+                if (File.Exists(file))
+                {
+                    gallery.Add(file);
+                }
+            }
+        }
+
+        var cover = Path.Combine(dir, "igdb_cover.jpg");
+        return (File.Exists(cover) ? cover : null, gallery);
     }
 
     /// <summary>

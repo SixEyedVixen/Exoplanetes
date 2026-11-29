@@ -319,7 +319,8 @@ internal static class GameScanner
     public static (bool Ok, string? Error, long RecordedUnix) Launch(
         GameEntry game,
         bool trackPlaytimeSession = true,
-        Action<GameEntry, long, long>? onSessionRecorded = null)
+        Action<GameEntry, long, long>? onSessionRecorded = null,
+        bool launchDirectly = false)
     {
         try
         {
@@ -383,6 +384,12 @@ internal static class GameScanner
                         psi.Verb = "runas";
                     }
                 }
+                else if (game.Store == StoreKind.Steam
+                    && launchDirectly
+                    && TryBuildSilentSteamLaunch(game.SourceId, args) is { } silentSteam)
+                {
+                    psi = silentSteam;
+                }
                 else if (game.Store == StoreKind.Steam && !string.IsNullOrEmpty(args))
                 {
                     var appId = game.SourceId;
@@ -400,8 +407,26 @@ internal static class GameScanner
             }
 
             var startedProcess = Process.Start(psi);
+            if (startedProcess is not null
+                && psi.FileName.EndsWith("steam.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                // steam.exe may be the long-lived Steam client itself; never time it as the game.
+                // The tracker then attaches to the real game process inside InstallDir.
+                startedProcess.Dispose();
+                startedProcess = null;
+            }
             var recorded = LaunchHistory.RecordLaunch(game);
             AchievementWatcherService.NotifyGameLaunched(game);
+            int launchedPid = 0;
+            try
+            {
+                launchedPid = startedProcess?.Id ?? 0;
+            }
+            catch
+            {
+                // Process already gone; live-alerts finds the game by InstallDir instead.
+            }
+            AchievementWatcherService.NotifyLiveAlertsGameEvent(game, "start", launchedPid);
 
             if (trackPlaytimeSession)
             {
@@ -422,6 +447,40 @@ internal static class GameScanner
         {
             return (false, ex.Message, 0);
         }
+    }
+
+    /// <summary>
+    /// Builds "steam.exe -silent -applaunch &lt;appid&gt; [args]". If Steam is closed it starts minimized to the tray
+    /// instead of opening the library window; if it is open the game starts without bringing Steam forward.
+    /// Returns null when steam.exe cannot be found, so the caller falls back to the steam:// URI.
+    /// </summary>
+    private static ProcessStartInfo? TryBuildSilentSteamLaunch(string appId, string? args)
+    {
+        if (string.IsNullOrWhiteSpace(appId) || !appId.All(char.IsAsciiDigit))
+        {
+            return null;
+        }
+
+        var steamRoot = GameUtilitiesService.FindSteamRoot();
+        if (string.IsNullOrEmpty(steamRoot))
+        {
+            return null;
+        }
+
+        var steamExe = Path.Combine(steamRoot, "steam.exe");
+        if (!File.Exists(steamExe))
+        {
+            return null;
+        }
+
+        // Game arguments are passed through verbatim after the app id.
+        return new ProcessStartInfo
+        {
+            FileName = steamExe,
+            Arguments = string.IsNullOrEmpty(args) ? $"-silent -applaunch {appId}" : $"-silent -applaunch {appId} {args}",
+            UseShellExecute = false,
+            WorkingDirectory = steamRoot,
+        };
     }
 
     public static void OpenInstallFolder(GameEntry game)

@@ -85,9 +85,8 @@ internal sealed partial class BacklogRoulettePage : DynamicListPage
             _lastFilterSignature = filterSig;
         }
 
-        var icon = !string.IsNullOrEmpty(picked.IconPath) && File.Exists(picked.IconPath)
-            ? new IconInfo(picked.IconPath)
-            : _fallbackIcon;
+        var icon = GameIcons.Get(picked.IconPath, _fallbackIcon);
+
 
         var subtitleParts = new List<string>(4)
         {

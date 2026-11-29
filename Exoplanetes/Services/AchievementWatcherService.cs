@@ -107,6 +107,42 @@ internal static partial class AchievementWatcherService
         }, token);
     }
 
+    /// <summary>
+    /// Tells live-alerts a game was launched ("start") or has closed ("stop"), so its
+    /// Achievements tab only shows while a game is running. Fire-and-forget; only
+    /// while the achievement watcher (the live-alerts integration) is enabled.
+    /// </summary>
+    public static void NotifyLiveAlertsGameEvent(GameEntry game, string state, int pid = 0)
+    {
+        var settings = _settings;
+        if (settings is null || !settings.AchievementWatcherEnabled)
+        {
+            return;
+        }
+
+        var payload = new LiveAlertGamePayload
+        {
+            State = state,
+            AppId = game.SourceId,
+            Game = game.Title,
+            InstallDir = game.InstallDir,
+            Pid = pid,
+        };
+        bool httpFallback = settings.LiveAlertsUseHttpFallback;
+        int port = settings.LiveAlertsBridgePort;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await LiveAlertsIpcClient.SendGameEventAsync(payload, httpFallback, port).ConfigureAwait(false);
+            }
+            catch
+            {
+                // live-alerts not running: nothing to tell.
+            }
+        });
+    }
+
     public static void Shutdown()
     {
         lock (LifecycleLock)

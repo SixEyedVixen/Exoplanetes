@@ -163,6 +163,12 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         "Free Twitch Developer Client Secret used only when IGDB artwork enrichment is toggled on.",
         string.Empty);
 
+    private readonly ToggleSetting _launchDirectly = new(
+        Namespaced(nameof(LaunchDirectly)),
+        "Launch games directly (skip launcher windows)",
+        "Steam games start with 'steam -silent -applaunch' so the Steam library window never pops up; Steam still runs quietly in the tray for DRM, overlay and cloud saves. Off = normal steam:// launch.",
+        false);
+
     private readonly ToggleSetting _showDetailsPane = new(
         Namespaced(nameof(ShowDetailsPane)),
         "Show game preview pane",
@@ -194,6 +200,7 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     public bool EnableIgdbArtwork => _enableIgdbArtwork.Value;
     public string IgdbClientId => _igdbClientId.Value ?? string.Empty;
     public string IgdbClientSecret => _igdbClientSecret.Value ?? string.Empty;
+    public bool LaunchDirectly => _launchDirectly.Value;
     public bool ShowDetailsPane => _showDetailsPane.Value;
 
     public event EventHandler? Changed;
@@ -227,6 +234,7 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         Settings.Add(_enableIgdbArtwork);
         Settings.Add(_igdbClientId);
         Settings.Add(_igdbClientSecret);
+        Settings.Add(_launchDirectly);
         Settings.Add(_showDetailsPane);
 
         LoadSettings();
@@ -313,6 +321,13 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     public void SetAchievementWatcherEnabled(bool enabled)
     {
         _achievementWatcherEnabled.Value = enabled;
+        SaveSettings();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SetLaunchDirectly(bool enabled)
+    {
+        _launchDirectly.Value = enabled;
         SaveSettings();
         Changed?.Invoke(this, EventArgs.Empty);
     }

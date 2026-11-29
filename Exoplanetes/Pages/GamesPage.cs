@@ -18,12 +18,45 @@ internal sealed partial class GamesPage : DynamicListPage
     private IListItem[] _utilityItems = [];
     private string _currentSearch = string.Empty;
     private bool _hasLoaded;
+    public const string StableCommandId = "Exoplanetes.CmdPal_hvbhpq793cfqa!App!Exoplanetes3707932629897225680";
+
+    private readonly MoreOptionsPage _moreOptionsPage;
+    private readonly ListItem _moreOptionsItem;
 
     public GamesPage(SettingsManager settings)
     {
         _settings = settings;
         _fallbackIcon = IconHelpers.FromRelativePath("Assets\\ExoplanetesLogo.png");
 
+        _moreOptionsPage = new MoreOptionsPage(() =>
+        {
+            lock (_scanLock)
+            {
+                return _utilityItems;
+            }
+        });
+        _moreOptionsItem = new ListItem(_moreOptionsPage)
+        {
+            Title = "More Exoplanetes options...",
+            Subtitle = "Scan library, play history, backlog roulette, integrations & IGDB, direct launch, backups, settings",
+            Icon = new IconInfo(""),
+            Section = "Options",
+            MoreCommands = [
+                new CommandContextItem(new ScanLibraryCommand(ScanLibrary))
+                {
+                    RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.R),
+                },
+                new CommandContextItem(_settings.Settings.SettingsPage),
+            ],
+        };
+
+        // Square, aspect-correct icons are generated in the background; refresh once they are on disk.
+        GameIcons.IconsUpdated += ReloadFromCache;
+
+        // Stable command id. Command Palette keys per-command hotkeys (e.g. Alt+G) and aliases by this id.
+        // Without one it hashes the top-level title + subtitle, so any wording change silently drops the hotkey.
+        // This value is the id Command Palette already generated for v2.0, so existing bindings keep working.
+        Id = StableCommandId;
         Icon = _fallbackIcon;
         Title = "Exoplanetes";
         Name = "Open";
@@ -74,7 +107,7 @@ internal sealed partial class GamesPage : DynamicListPage
             _hasLoaded = true;
         }
 
-        RaiseItemsChanged();
+        NotifyItemsChanged();
     }
 
     /// <summary>
@@ -94,8 +127,14 @@ internal sealed partial class GamesPage : DynamicListPage
             _hasLoaded = true;
         }
 
-        RaiseItemsChanged();
+        NotifyItemsChanged();
         return built.Length;
+    }
+
+    private void NotifyItemsChanged()
+    {
+        RaiseItemsChanged();
+        _moreOptionsPage.Refresh();
     }
 
     public override void UpdateSearchText(string oldSearch, string newSearch)
@@ -137,12 +176,13 @@ internal sealed partial class GamesPage : DynamicListPage
                 return [];
             }
 
-            var items = new IListItem[snapshot.Length + utilities.Length];
+            // Games first, then one entry that leads to everything else.
+            var items = new IListItem[snapshot.Length + 1];
             for (int i = 0; i < snapshot.Length; i++)
             {
                 items[i] = snapshot[i].ListItem;
             }
-            Array.Copy(utilities, 0, items, snapshot.Length, utilities.Length);
+            items[snapshot.Length] = _moreOptionsItem;
             return items;
         }
 
@@ -180,13 +220,28 @@ internal sealed partial class GamesPage : DynamicListPage
             return string.Compare(a.Item.Game.Title, b.Item.Game.Title, StringComparison.OrdinalIgnoreCase);
         });
 
-        var result = new IListItem[scored.Count + utilities.Length];
+        // While searching, plain text (no "store:" style filters) can also surface a matching option,
+        // e.g. typing "scan" or "backup". The options entry always stays last.
+        var term = _currentSearch.Trim();
+        var result = new List<IListItem>(scored.Count + 4);
         for (int i = 0; i < scored.Count; i++)
         {
-            result[i] = scored[i].Item.ListItem;
+            result.Add(scored[i].Item.ListItem);
         }
-        Array.Copy(utilities, 0, result, scored.Count, utilities.Length);
-        return result;
+
+        if (term.Length >= 3 && !term.Contains(':', StringComparison.Ordinal))
+        {
+            foreach (var utility in utilities)
+            {
+                if (utility is ListItem li && li.Title.Contains(term, StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Add(li);
+                }
+            }
+        }
+
+        result.Add(_moreOptionsItem);
+        return [.. result];
     }
 
     private void OnGameLaunched(GameEntry game, long recordedUnix)
@@ -224,7 +279,7 @@ internal sealed partial class GamesPage : DynamicListPage
             _utilityItems = BuildUtilityItems(_indexedGames.Length);
         }
 
-        RaiseItemsChanged();
+        NotifyItemsChanged();
     }
 
     private void OnSessionRecorded(GameEntry _, long __, long ___)
@@ -258,7 +313,7 @@ internal sealed partial class GamesPage : DynamicListPage
             _utilityItems = BuildUtilityItems(_indexedGames.Length);
         }
 
-        RaiseItemsChanged();
+        NotifyItemsChanged();
     }
 
     private void OnGameStatusChanged(string historyKey, GameCompletionStatus nextStatus, long? completedUnix)
@@ -289,7 +344,7 @@ internal sealed partial class GamesPage : DynamicListPage
             _utilityItems = BuildUtilityItems(_indexedGames.Length);
         }
 
-        RaiseItemsChanged();
+        NotifyItemsChanged();
     }
 
     private void OnGameHiddenInMemory(string historyKey)
@@ -306,7 +361,7 @@ internal sealed partial class GamesPage : DynamicListPage
             _utilityItems = BuildUtilityItems(_indexedGames.Length);
         }
 
-        RaiseItemsChanged();
+        NotifyItemsChanged();
     }
 
     private static void SortIndexedList(List<IndexedGameItem> list)
@@ -336,9 +391,7 @@ internal sealed partial class GamesPage : DynamicListPage
         for (int i = 0; i < games.Count; i++)
         {
             var game = games[i];
-            var icon = !string.IsNullOrEmpty(game.IconPath) && File.Exists(game.IconPath)
-                ? new IconInfo(game.IconPath)
-                : _fallbackIcon;
+            var icon = GameIcons.Get(game.IconPath, _fallbackIcon);
             result[i] = BuildSingleIndexedItem(game, icon);
         }
         return result;
@@ -406,6 +459,18 @@ internal sealed partial class GamesPage : DynamicListPage
                 Icon = new IconInfo(_settings.AchievementWatcherEnabled ? "\uE735" : "\uE734"),
                 Section = "Manage",
                 Tags = [new Tag(_settings.AchievementWatcherEnabled ? "ON" : "OFF")],
+            },
+            new ListItem(new ToggleLaunchDirectlyCommand(_settings))
+            {
+                Title = _settings.LaunchDirectly
+                    ? "Direct Launch (skip Steam window): ON"
+                    : "Direct Launch (skip Steam window): OFF",
+                Subtitle = _settings.LaunchDirectly
+                    ? "Steam games start silently via steam -silent -applaunch (Enter to turn OFF)"
+                    : "Steam games use the normal steam:// launch, which can open the Steam window (Enter to turn ON)",
+                Icon = new IconInfo(_settings.LaunchDirectly ? "" : ""),
+                Section = "Manage",
+                Tags = [new Tag(_settings.LaunchDirectly ? "ON" : "OFF")],
             },
             new ListItem(new BulkManageGamesPage(ReloadFromCache))
             {
@@ -598,9 +663,17 @@ internal sealed partial class GamesPage : DynamicListPage
             tags.Add(new Tag("Args"));
         }
 
-        var details = _settings.ShowDetailsPane ? BuildDetails(game, icon) : null;
+        var details = _settings.ShowDetailsPane ? BuildDetails(game, icon, _settings.EnableIgdbArtwork) : null;
 
-        var moreCommands = new List<IContextItem>(20)
+        var moreCommands = new List<IContextItem>(21);
+        if (game.Store == StoreKind.Steam)
+        {
+            // The opposite of the current Direct Launch setting, one keystroke away.
+            moreCommands.Add(new CommandContextItem(
+                new LaunchGameCommand(game, _settings, OnGameLaunched, OnSessionRecorded, launchDirectlyOverride: !_settings.LaunchDirectly)));
+        }
+
+        moreCommands.AddRange(new List<IContextItem>(20)
         {
             new CommandContextItem(new TogglePinGameCommand(game, OnGamePinToggled))
             {
@@ -655,7 +728,7 @@ internal sealed partial class GamesPage : DynamicListPage
             {
                 RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.O),
             },
-        };
+        });
 
         if (game.Store == StoreKind.Manual)
         {
@@ -683,8 +756,11 @@ internal sealed partial class GamesPage : DynamicListPage
         };
     }
 
-    private static Details BuildDetails(GameEntry game, IconInfo fallbackIcon)
+    private static Details BuildDetails(GameEntry game, IconInfo fallbackIcon, bool igdbEnabled)
     {
+        var (igdbCover, igdbGallery) = igdbEnabled
+            ? ArtworkService.GetCachedIgdbImages(game)
+            : (null, []);
         var body = new StringBuilder();
         body.Append("**Store / Platform:** ").AppendLine(game.StoreLabel);
 
@@ -792,6 +868,32 @@ internal sealed partial class GamesPage : DynamicListPage
             body.Append("**Screenshots folder:** `").Append(game.ScreenshotFolderPath).AppendLine("`");
         }
 
+        // IGDB artwork and screenshots (already cached on disk) below the facts, skipping the one used as hero.
+        if (igdbGallery.Count > 0)
+        {
+            var shown = 0;
+            foreach (var image in igdbGallery)
+            {
+                if (string.Equals(image, game.HeroPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (shown == 0)
+                {
+                    body.AppendLine();
+                    body.AppendLine("**Artwork & screenshots (IGDB):**");
+                }
+
+                body.AppendLine();
+                body.Append("![](").Append(new Uri(image).AbsoluteUri).AppendLine(")");
+                if (++shown == 3)
+                {
+                    break;
+                }
+            }
+        }
+
         IconInfo? hero = null;
         if (!string.IsNullOrEmpty(game.HeroPath) && File.Exists(game.HeroPath))
         {
@@ -800,6 +902,11 @@ internal sealed partial class GamesPage : DynamicListPage
         else if (!string.IsNullOrEmpty(game.HeroUrl))
         {
             hero = new IconInfo(game.HeroUrl);
+        }
+        else if (igdbCover is not null)
+        {
+            // No wide art at all: the IGDB box cover beats the app logo.
+            hero = new IconInfo(igdbCover);
         }
 
         return new Details
@@ -823,20 +930,29 @@ internal sealed partial class LaunchGameCommand : InvokableCommand
     private readonly SettingsManager _settings;
     private readonly Action<GameEntry, long> _onLaunched;
     private readonly Action<GameEntry, long, long>? _onSessionRecorded;
+    private readonly bool? _launchDirectlyOverride;
 
-    public override string Name => _game.RunAsAdmin ? "Launch (Admin)" : "Launch";
+    public override string Name => _launchDirectlyOverride switch
+    {
+        true => "Launch Silently (skip Steam window)",
+        false => "Launch via Steam (normal)",
+        _ => _game.RunAsAdmin ? "Launch (Admin)" : "Launch",
+    };
+
     public override IconInfo Icon => new("\uE768");
 
     public LaunchGameCommand(
         GameEntry game,
         SettingsManager settings,
         Action<GameEntry, long> onLaunched,
-        Action<GameEntry, long, long>? onSessionRecorded = null)
+        Action<GameEntry, long, long>? onSessionRecorded = null,
+        bool? launchDirectlyOverride = null)
     {
         _game = game;
         _settings = settings;
         _onLaunched = onLaunched;
         _onSessionRecorded = onSessionRecorded;
+        _launchDirectlyOverride = launchDirectlyOverride;
     }
 
     public override CommandResult Invoke()
@@ -844,7 +960,8 @@ internal sealed partial class LaunchGameCommand : InvokableCommand
         var (ok, error, recordedUnix) = GameScanner.Launch(
             _game,
             trackPlaytimeSession: _settings.TrackPlaytimeSessions,
-            onSessionRecorded: _onSessionRecorded);
+            onSessionRecorded: _onSessionRecorded,
+            launchDirectly: _launchDirectlyOverride ?? _settings.LaunchDirectly);
 
         if (!ok)
         {

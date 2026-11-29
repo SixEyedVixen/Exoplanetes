@@ -228,9 +228,8 @@ internal sealed partial class PlayHistoryPage : DynamicListPage
     private ListItem BuildGameHistoryItem(HistoryGameEntry entry, string section)
     {
         var game = entry.Game;
-        var icon = !string.IsNullOrEmpty(game.IconPath) && File.Exists(game.IconPath)
-            ? new IconInfo(game.IconPath)
-            : _fallbackIcon;
+        var icon = GameIcons.Get(game.IconPath, _fallbackIcon);
+
 
         var subtitleParts = new List<string>(5) { game.StoreLabel };
 
@@ -335,9 +334,8 @@ internal sealed partial class PlayHistoryPage : DynamicListPage
             ended.ToString("HH:mm", CultureInfo.InvariantCulture));
 
         var storeLabel = string.IsNullOrWhiteSpace(session.StoreLabel) ? "Game" : session.StoreLabel;
-        var icon = liveGame is not null && !string.IsNullOrEmpty(liveGame.IconPath) && File.Exists(liveGame.IconPath)
-            ? new IconInfo(liveGame.IconPath)
-            : new IconInfo("\uE81C");
+        var icon = GameIcons.Get(liveGame?.IconPath, new IconInfo("\uE81C"));
+
 
         ICommand primaryCommand = liveGame is not null
             ? new LaunchGameCommand(liveGame, _settings, OnGameLaunched, OnSessionRecorded)

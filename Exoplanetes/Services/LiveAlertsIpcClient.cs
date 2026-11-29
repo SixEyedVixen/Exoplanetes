@@ -45,7 +45,35 @@ internal sealed class LiveAlertAchievementPayload
     public long UnlockTime { get; set; }
 }
 
+/// <summary>
+/// Game launched / closed, so live-alerts shows its Achievements tab only while a game runs.
+/// </summary>
+internal sealed class LiveAlertGamePayload
+{
+    [JsonPropertyName("type")]
+    public string Type { get; set; } = "game";
+
+    [JsonPropertyName("source")]
+    public string Source { get; set; } = "exoplanetes";
+
+    [JsonPropertyName("state")]
+    public string State { get; set; } = "start";
+
+    [JsonPropertyName("appId")]
+    public string AppId { get; set; } = string.Empty;
+
+    [JsonPropertyName("game")]
+    public string Game { get; set; } = string.Empty;
+
+    [JsonPropertyName("installDir")]
+    public string InstallDir { get; set; } = string.Empty;
+
+    [JsonPropertyName("pid")]
+    public int Pid { get; set; }
+}
+
 [JsonSerializable(typeof(LiveAlertAchievementPayload))]
+[JsonSerializable(typeof(LiveAlertGamePayload))]
 internal sealed partial class LiveAlertsJsonContext : JsonSerializerContext;
 
 /// <summary>
@@ -93,6 +121,28 @@ internal static partial class LiveAlertsIpcClient
         CancellationToken cancellationToken = default)
     {
         var json = JsonSerializer.Serialize(payload, LiveAlertsJsonContext.Default.LiveAlertAchievementPayload);
+        var utf8Bytes = Encoding.UTF8.GetBytes(json);
+
+        if (TrySendViaCopyData(utf8Bytes))
+        {
+            return true;
+        }
+
+        if (!allowHttpFallback)
+        {
+            return false;
+        }
+
+        return await TrySendViaHttpBridgeAsync(utf8Bytes, bridgePort, cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task<bool> SendGameEventAsync(
+        LiveAlertGamePayload payload,
+        bool allowHttpFallback,
+        int bridgePort,
+        CancellationToken cancellationToken = default)
+    {
+        var json = JsonSerializer.Serialize(payload, LiveAlertsJsonContext.Default.LiveAlertGamePayload);
         var utf8Bytes = Encoding.UTF8.GetBytes(json);
 
         if (TrySendViaCopyData(utf8Bytes))

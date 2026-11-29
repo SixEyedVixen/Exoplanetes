@@ -352,12 +352,12 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
     {
         if (!string.IsNullOrWhiteSpace(ov.CustomIconPath) && File.Exists(ov.CustomIconPath))
         {
-            return new IconInfo(ov.CustomIconPath);
+            return GameIcons.Get(ov.CustomIconPath, new IconInfo(ov.CustomIconPath));
         }
 
         if (liveGame is not null && !string.IsNullOrEmpty(liveGame.IconPath) && File.Exists(liveGame.IconPath))
         {
-            return new IconInfo(liveGame.IconPath);
+            return GameIcons.Get(liveGame.IconPath, new IconInfo(liveGame.IconPath));
         }
 
         return IconHelpers.FromRelativePath("Assets\\ExoplanetesLogo.png");

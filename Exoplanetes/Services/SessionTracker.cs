@@ -92,6 +92,8 @@ internal static class SessionTracker
             finally
             {
                 ActiveSessions.TryRemove(game.HistoryKey, out _);
+                // Game closed (or never found): live-alerts hides its Achievements tab.
+                AchievementWatcherService.NotifyLiveAlertsGameEvent(game, "stop");
             }
         });
     }

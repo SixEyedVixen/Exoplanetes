@@ -359,9 +359,8 @@ internal sealed partial class BulkManageGamesPage : DynamicListPage
         var list = new List<IndexedBulkEntry>(games.Count);
         foreach (var game in games)
         {
-            var icon = !string.IsNullOrEmpty(game.IconPath) && File.Exists(game.IconPath)
-                ? new IconInfo(game.IconPath)
-                : fallbackIcon;
+            var icon = GameIcons.Get(game.IconPath, fallbackIcon);
+
             list.Add(new IndexedBulkEntry(game, new SearchableGameMetadata(game), icon));
         }
         return list;
