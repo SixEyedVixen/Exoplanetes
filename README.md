@@ -81,3 +81,23 @@ Add-AppxPackage -Register "$PWD\publish\AppxManifest.xml" -ForceApplicationShutd
 ```
 
 4. Open PowerToys Command Palette (`Win + Alt + Space`) and run **Exoplanetes**, then press `Enter` (or `Ctrl + R`) to run your first library scan.
+
+## Optional: Standalone Launcher (no PowerToys)
+
+Prefer not to use Command Palette? `Exoplanetes.Launcher` is a small tray app that opens the same Exoplanetes pages in its own window. It is built with WinUI 3, like Command Palette, and copies Command Palette's layout and styles: acrylic backdrop, search bar with back button and page icon, game list with icons and tags, details card, command bar with key hints, and the **More** menu (`Ctrl + K`) with its own search box. The PowerToys extension stays the main way to use Exoplanetes; the launcher is just an alternative.
+
+- Press `Ctrl + Alt + Space` (or click the tray icon) to open it. `Esc` goes back or hides it, `Enter` launches, `Ctrl + Enter` runs the item's second action, and every per-game shortcut (`Ctrl + P`, `Ctrl + E`, `Ctrl + R`, ...) works the same as in Command Palette.
+- Tray menu: **Start with Windows**, **Launcher settings** (change the hotkey or keep the window open when it loses focus in `%LOCALAPPDATA%\Exoplanetes\launcher.json`), and **Exit**.
+- Unpackaged, with the Windows App SDK bundled: no MSIX, no Developer Mode and no separate Windows App SDK install. A self-contained publish needs nothing else installed (about 180 MB unpacked, about 70 MB zipped).
+- The launcher runs unpackaged, so it keeps its own settings and library cache in `%LOCALAPPDATA%\Exoplanetes` and `%APPDATA%\Exoplanetes`, separate from a Command Palette install.
+
+Build and run it:
+
+```powershell
+dotnet publish Exoplanetes.Launcher\Exoplanetes.Launcher.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained -o publish-launcher
+.\publish-launcher\ExoplanetesLauncher.exe
+```
+
+Use `--self-contained false` instead for a smaller folder (about 100 MB) that needs the .NET 10 Runtime installed.
+
+Parts of the launcher's XAML are adapted from [PowerToys Command Palette](https://github.com/microsoft/PowerToys/tree/main/src/modules/cmdpal) (MIT License, Copyright (c) Microsoft Corporation).

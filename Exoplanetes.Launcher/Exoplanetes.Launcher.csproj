@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Optional standalone launcher for people who don't use PowerToys Command Palette.
+    It hosts the exact same Exoplanetes pages in-process and draws them in a WinUI 3 window
+    that follows Command Palette's own layout and styles (search bar, list, details pane,
+    command bar, More options). The Command Palette extension in ..\Exoplanetes stays the
+    main way to use Exoplanetes.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>Exoplanetes.Launcher</RootNamespace>
+    <AssemblyName>ExoplanetesLauncher</AssemblyName>
+    <ApplicationIcon>..\Exoplanetes\Assets\exoplanetes.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+
+    <WindowsSdkPackageVersion>10.0.26100.68-preview</WindowsSdkPackageVersion>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == '' and '$(Platform)' == 'ARM64'">win-arm64</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">win-x64</RuntimeIdentifier>
+
+    <!-- WinUI 3, unpackaged, with the Windows App SDK runtime bundled so users install nothing. -->
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <!-- The extension project is referenced as a library; allow a self-contained publish of this exe. -->
+    <ValidateExecutableReferencesMatchSelfContained>false</ValidateExecutableReferencesMatchSelfContained>
+    <!-- Needed for resources.pri (compiled XAML) in an unpackaged app; no .msix is produced. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <DisableXbfLineInfo>true</DisableXbfLineInfo>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Program.cs owns Main (single instance check before any UI starts). -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      Versions match PowerToys Command Palette (Directory.Packages.props in microsoft/PowerToys).
+      The AI / ML / Search / Widgets parts of the Windows App SDK are left out: this app never uses
+      them and they would add about 100 MB (onnxruntime, DirectML) to the self-contained build.
+    -->
+    <PackageReference Include="Microsoft.WindowsAppSDK" VersionOverride="2.6.5" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.AI" VersionOverride="2.6.5" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.ML" VersionOverride="2.6.5" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Search" VersionOverride="2.6.5" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Widgets" VersionOverride="2.6.5" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Windows.AI.MachineLearning" VersionOverride="2.4.89" ExcludeAssets="all" PrivateAssets="all" />
+    <PackageReference Include="CommunityToolkit.Labs.WinUI.Controls.MarkdownTextBlock" VersionOverride="0.1.251217-build.2433" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Exoplanetes\Exoplanetes.csproj" />
+  </ItemGroup>
+</Project>
