@@ -78,6 +78,53 @@ internal static class ArtworkService
         return Path.Combine(ArtCacheRoot, hashHex);
     }
 
+    /// <summary>
+    /// Best local cover image for a live-alerts achievement card: cached IGDB box cover, then Steam's
+    /// vertical library cover, then the game's hero banner. File-existence checks only; no network.
+    /// </summary>
+    public static string? ResolveAlertCoverPath(GameEntry? game, string? steamAppId)
+    {
+        static string? FirstExisting(params string?[] candidates)
+        {
+            foreach (var candidate in candidates)
+            {
+                if (!string.IsNullOrWhiteSpace(candidate) && File.Exists(candidate))
+                {
+                    return candidate;
+                }
+            }
+
+            return null;
+        }
+
+        try
+        {
+            string? igdbCover = game is null ? null : Path.Combine(GetGameArtCacheDir(game.HistoryKey), "igdb_cover.jpg");
+
+            var steamId = !string.IsNullOrWhiteSpace(steamAppId)
+                ? steamAppId
+                : game?.Store == StoreKind.Steam ? game.SourceId : game?.SteamAppIdOverride;
+            string? steamFlat = null;
+            string? steamSub = null;
+            if (!string.IsNullOrWhiteSpace(steamId))
+            {
+                var steamRoot = GameUtilitiesService.FindSteamRoot();
+                if (!string.IsNullOrEmpty(steamRoot))
+                {
+                    var cacheDir = Path.Combine(steamRoot, "appcache", "librarycache");
+                    steamFlat = Path.Combine(cacheDir, $"{steamId}_library_600x900.jpg");
+                    steamSub = Path.Combine(cacheDir, steamId, "library_600x900.jpg");
+                }
+            }
+
+            return FirstExisting(igdbCover, steamSub, steamFlat, game?.HeroPath);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static void OpenArtCacheFolder()
     {
         try

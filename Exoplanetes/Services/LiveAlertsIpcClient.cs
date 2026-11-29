@@ -43,6 +43,21 @@ internal sealed class LiveAlertAchievementPayload
 
     [JsonPropertyName("unlockTime")]
     public long UnlockTime { get; set; }
+
+    /// <summary>Optional game cover; live-alerts uses it for the blurred card backdrop and accent tint.</summary>
+    [JsonPropertyName("coverPath")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CoverPath { get; set; }
+
+    /// <summary>Optional explicit tier (bronze/silver/gold/platinum). Left out so live-alerts derives it from rarity.</summary>
+    [JsonPropertyName("tier")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Tier { get; set; }
+
+    /// <summary>Optional global unlock percentage (0-100). Left out when unknown, since 0 would read as ultra-rare.</summary>
+    [JsonPropertyName("rarity")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? Rarity { get; set; }
 }
 
 /// <summary>

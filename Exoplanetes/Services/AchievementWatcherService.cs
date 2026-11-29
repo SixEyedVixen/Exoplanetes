@@ -557,7 +557,14 @@ internal static partial class AchievementWatcherService
             var fallbackIcon = !string.IsNullOrWhiteSpace(matchedGame?.IconPath) && File.Exists(matchedGame.IconPath)
                 ? matchedGame.IconPath
                 : string.Empty;
+            var coverPath = ArtworkService.ResolveAlertCoverPath(matchedGame, appId);
 
+            int totalCount = snapshot.Items.Count;
+            int unlockedNow = snapshot.Items.Count(static i => i.Unlocked);
+            int unlockedBefore = hasPrev && prevMap is not null ? prevMap.Values.Count(static v => v.Unlocked) : 0;
+            bool justCompleted = totalCount > 0 && unlockedNow == totalCount && (!hasPrev || unlockedBefore < totalCount);
+
+            var pending = new List<LiveAlertAchievementPayload>();
             foreach (var item in snapshot.Items)
             {
                 bool shouldEmit = false;
@@ -614,14 +621,18 @@ internal static partial class AchievementWatcherService
                     Progress = progress,
                     MaxProgress = maxProgress,
                     UnlockTime = item.UnlockedUnix is > 0 ? item.UnlockedUnix.Value : nowUnix,
+                    CoverPath = coverPath,
                 };
 
-                await LiveAlertsIpcClient.SendAchievementAlertAsync(
-                    payload,
-                    settings.LiveAlertsUseHttpFallback,
-                    settings.LiveAlertsBridgePort,
-                    cancellationToken).ConfigureAwait(false);
+                if (item.Unlocked && settings.AlertRarityEnabled)
+                {
+                    payload.Rarity = await SteamRarityService.TryGetRarityAsync(appId, item.Id, cancellationToken).ConfigureAwait(false);
+                }
+
+                pending.Add(payload);
             }
+
+            await SendWithCompletionTierAsync(pending, justCompleted, settings, cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -630,6 +641,35 @@ internal static partial class AchievementWatcherService
         finally
         {
             fileLock.Release();
+        }
+    }
+
+    /// <summary>
+    /// Sends queued alerts in order. When this batch finished the game (every achievement unlocked),
+    /// the last unlock is sent as "platinum" so live-alerts gives the 100% moment its top styling.
+    /// </summary>
+    internal static async Task SendWithCompletionTierAsync(
+        List<LiveAlertAchievementPayload> pending,
+        bool justCompleted,
+        SettingsManager settings,
+        CancellationToken cancellationToken)
+    {
+        if (justCompleted)
+        {
+            var finalUnlock = pending.LastOrDefault(static p => p.Unlocked);
+            if (finalUnlock is not null)
+            {
+                finalUnlock.Tier = "platinum";
+            }
+        }
+
+        foreach (var payload in pending)
+        {
+            await LiveAlertsIpcClient.SendAchievementAlertAsync(
+                payload,
+                settings.LiveAlertsUseHttpFallback,
+                settings.LiveAlertsBridgePort,
+                cancellationToken).ConfigureAwait(false);
         }
     }
 

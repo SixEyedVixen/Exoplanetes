@@ -142,7 +142,7 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     private readonly TextSetting _retroAchievementsApiKey = new(
         Namespaced(nameof(RetroAchievementsApiKey)),
         "RetroAchievements Web API key",
-        "Found in RetroAchievements.org Settings -> Keys (stored locally in settings.json).",
+        "Found in RetroAchievements.org Settings -> Keys. Saved encrypted for your Windows account (this box clears after saving).",
         string.Empty);
 
     private readonly ToggleSetting _enableIgdbArtwork = new(
@@ -160,13 +160,31 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     private readonly TextSetting _igdbClientSecret = new(
         Namespaced(nameof(IgdbClientSecret)),
         "IGDB / Twitch Client Secret",
-        "Free Twitch Developer Client Secret used only when IGDB artwork enrichment is toggled on.",
+        "Free Twitch Developer Client Secret, used only for IGDB artwork. Saved encrypted for your Windows account (this box clears after saving).",
         string.Empty);
 
     private readonly ToggleSetting _launchDirectly = new(
         Namespaced(nameof(LaunchDirectly)),
         "Launch games directly (skip launcher windows)",
         "Steam games start with 'steam -silent -applaunch' so the Steam library window never pops up; Steam still runs quietly in the tray for DRM, overlay and cloud saves. Off = normal steam:// launch.",
+        false);
+
+    private readonly ToggleSetting _alertRarityEnabled = new(
+        Namespaced(nameof(AlertRarityEnabled)),
+        "Show Steam rarity in achievement alerts",
+        "Look up how many players have each achievement (Steam's public stats, no key needed) so live-alerts can show rarity and bronze/silver/gold/platinum styling. Cached for 7 days per game.",
+        false);
+
+    private readonly ToggleSetting _retroAchievementsLiveAlerts = new(
+        Namespaced(nameof(RetroAchievementsLiveAlerts)),
+        "Live RetroAchievements alerts while playing",
+        "While an emulator game launched from Exoplanetes is running, check RetroAchievements about once a minute and send new unlocks to live-alerts. Stops when the game closes.",
+        true);
+
+    private readonly ToggleSetting _autoBackupOnExit = new(
+        Namespaced(nameof(AutoBackupOnExit)),
+        "Back up saves automatically when a game closes",
+        "After a tracked play session ends, back up that game's save folder (or use Ludusavi when no folder is set and Ludusavi is installed).",
         false);
 
     private readonly ToggleSetting _showDetailsPane = new(
@@ -196,12 +214,15 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     public int LiveAlertsBridgePort => int.TryParse(_liveAlertsBridgePort.Value, out var port) && port is >= 1024 and <= 65535 ? port : 6469;
     public bool EnableRetroAchievements => _enableRetroAchievements.Value;
     public string RetroAchievementsUsername => _retroAchievementsUsername.Value ?? string.Empty;
-    public string RetroAchievementsApiKey => _retroAchievementsApiKey.Value ?? string.Empty;
+    public string RetroAchievementsApiKey => SecretStore.Get(nameof(RetroAchievementsApiKey));
     public bool EnableIgdbArtwork => _enableIgdbArtwork.Value;
     public string IgdbClientId => _igdbClientId.Value ?? string.Empty;
-    public string IgdbClientSecret => _igdbClientSecret.Value ?? string.Empty;
+    public string IgdbClientSecret => SecretStore.Get(nameof(IgdbClientSecret));
     public bool LaunchDirectly => _launchDirectly.Value;
     public bool ShowDetailsPane => _showDetailsPane.Value;
+    public bool AlertRarityEnabled => _alertRarityEnabled.Value;
+    public bool RetroAchievementsLiveAlerts => _retroAchievementsLiveAlerts.Value;
+    public bool AutoBackupOnExit => _autoBackupOnExit.Value;
 
     public event EventHandler? Changed;
 
@@ -235,9 +256,17 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         Settings.Add(_igdbClientId);
         Settings.Add(_igdbClientSecret);
         Settings.Add(_launchDirectly);
+        Settings.Add(_alertRarityEnabled);
+        Settings.Add(_retroAchievementsLiveAlerts);
+        Settings.Add(_autoBackupOnExit);
         Settings.Add(_showDetailsPane);
 
         LoadSettings();
+
+        if (MoveSecretsOutOfSettings())
+        {
+            SaveSettings();
+        }
 
         if (string.IsNullOrWhiteSpace(_scanDepth.Value))
         {
@@ -247,6 +276,9 @@ internal sealed partial class SettingsManager : JsonSettingsManager
 
         Settings.SettingsChanged += (_, _) =>
         {
+            // A key typed into the PowerToys settings page lands in the plain TextSetting first;
+            // move it into the encrypted store before settings.json is written.
+            MoveSecretsOutOfSettings();
             SaveSettings();
             Changed?.Invoke(this, EventArgs.Empty);
         };
@@ -285,6 +317,55 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    /// <summary>
+    /// Moves any plain-text API key / client secret (from older versions or the PowerToys settings page)
+    /// into <see cref="SecretStore"/> and blanks the plain copy. Returns true when something moved.
+    /// </summary>
+    private bool MoveSecretsOutOfSettings()
+    {
+        bool moved = false;
+        foreach (var (setting, name) in new[]
+        {
+            (_retroAchievementsApiKey, nameof(RetroAchievementsApiKey)),
+            (_igdbClientSecret, nameof(IgdbClientSecret)),
+        })
+        {
+            var plain = setting.Value?.Trim();
+            if (string.IsNullOrEmpty(plain))
+            {
+                continue;
+            }
+
+            try
+            {
+                SecretStore.Set(name, plain);
+                setting.Value = string.Empty;
+                moved = true;
+            }
+            catch
+            {
+                // Keep the plain value rather than lose the key if encryption is unavailable.
+            }
+        }
+
+        return moved;
+    }
+
+    public void UpdateLiveAlertExtras(bool alertRarityEnabled, bool retroAchievementsLiveAlerts)
+    {
+        _alertRarityEnabled.Value = alertRarityEnabled;
+        _retroAchievementsLiveAlerts.Value = retroAchievementsLiveAlerts;
+        SaveSettings();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SetAutoBackupOnExit(bool enabled)
+    {
+        _autoBackupOnExit.Value = enabled;
+        SaveSettings();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
     public void UpdateIntegrationsConfiguration(
         bool scanEmulators,
         string emulatorRomMappings,
@@ -309,10 +390,12 @@ internal sealed partial class SettingsManager : JsonSettingsManager
             : "6469";
         _enableRetroAchievements.Value = enableRetroAchievements;
         _retroAchievementsUsername.Value = retroAchievementsUsername;
-        _retroAchievementsApiKey.Value = retroAchievementsApiKey;
+        SecretStore.Set(nameof(RetroAchievementsApiKey), retroAchievementsApiKey);
+        _retroAchievementsApiKey.Value = string.Empty;
         _enableIgdbArtwork.Value = enableIgdbArtwork;
         _igdbClientId.Value = igdbClientId;
-        _igdbClientSecret.Value = igdbClientSecret;
+        SecretStore.Set(nameof(IgdbClientSecret), igdbClientSecret);
+        _igdbClientSecret.Value = string.Empty;
 
         SaveSettings();
         Changed?.Invoke(this, EventArgs.Empty);
