@@ -49,8 +49,6 @@ internal sealed class SearchableGameMetadata
             }
             else
             {
-                // Apostrophe inside a word ("baldur's") does not start a new word;
-                // spaces, hyphens, colons, underscores, slashes do.
                 if (c != '\'' && c != '\u2019')
                 {
                     expectInitial = true;
@@ -63,13 +61,14 @@ internal sealed class SearchableGameMetadata
 }
 
 /// <summary>
-/// Lightweight span-based fuzzy and acronym matcher with optional store/pinned quick prefixes
-/// (steam:, epic:, gog:, xbox:, local:, manual:, pinned:, fav:).
+/// Lightweight span-based fuzzy and acronym matcher with store, pin, and completion-status prefixes
+/// (steam:, epic:, gog:, xbox:, quiver:, local:, manual:, pinned:, fav:, playing:, completed:, backlog:, status:).
 /// </summary>
 internal static class FuzzySearch
 {
     internal readonly record struct ParsedQuery(
         StoreKind? StoreFilter,
+        GameCompletionStatus? StatusFilter,
         bool PinnedOnly,
         string[] Terms);
 
@@ -77,10 +76,11 @@ internal static class FuzzySearch
     {
         if (string.IsNullOrWhiteSpace(rawQuery))
         {
-            return new ParsedQuery(null, false, []);
+            return new ParsedQuery(null, null, false, []);
         }
 
         StoreKind? storeFilter = null;
+        GameCompletionStatus? statusFilter = null;
         bool pinnedOnly = false;
         var terms = new List<string>(4);
 
@@ -111,6 +111,12 @@ internal static class FuzzySearch
                 AddIfNotEmpty(terms, rest);
                 continue;
             }
+            if (TryConsumePrefix(token, "quiver:", out rest) || TryConsumePrefix(token, "recomp:", out rest))
+            {
+                storeFilter = StoreKind.Quiver;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
             if (TryConsumePrefix(token, "local:", out rest))
             {
                 storeFilter = StoreKind.Local;
@@ -129,11 +135,50 @@ internal static class FuzzySearch
                 AddIfNotEmpty(terms, rest);
                 continue;
             }
+            if (TryConsumePrefix(token, "playing:", out rest))
+            {
+                statusFilter = GameCompletionStatus.Playing;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "completed:", out rest) || TryConsumePrefix(token, "done:", out rest))
+            {
+                statusFilter = GameCompletionStatus.Completed;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "backlog:", out rest))
+            {
+                statusFilter = GameCompletionStatus.Backlog;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "onhold:", out rest))
+            {
+                statusFilter = GameCompletionStatus.OnHold;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "dropped:", out rest))
+            {
+                statusFilter = GameCompletionStatus.Dropped;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "status:", out rest))
+            {
+                var parsedStatus = GameCompletionStatusExtensions.ParseOrDefault(rest);
+                if (parsedStatus != GameCompletionStatus.None)
+                {
+                    statusFilter = parsedStatus;
+                    continue;
+                }
+            }
 
             terms.Add(token);
         }
 
-        return new ParsedQuery(storeFilter, pinnedOnly, [.. terms]);
+        return new ParsedQuery(storeFilter, statusFilter, pinnedOnly, [.. terms]);
     }
 
     public static int Score(
@@ -143,6 +188,11 @@ internal static class FuzzySearch
         bool includeInstallDir = false)
     {
         if (query.StoreFilter.HasValue && game.Store != query.StoreFilter.Value)
+        {
+            return 0;
+        }
+
+        if (query.StatusFilter.HasValue && game.Status != query.StatusFilter.Value)
         {
             return 0;
         }
@@ -221,7 +271,6 @@ internal static class FuzzySearch
             return 420;
         }
 
-        // Ordered fuzzy subsequence match (e.g. "cp77" -> "cyberpunk 2077", "hl2" -> "half-life 2")
         if (term.Length >= 2)
         {
             int fuzzy = ScoreSubsequence(title, term);
@@ -281,7 +330,6 @@ internal static class FuzzySearch
             return 0;
         }
 
-        // Guard against noisy matches where 2 letters are scattered far apart without boundary hits
         if (needle.Length == 2 && boundaryHits == 0 && consecutive == 0 && totalGap > 3)
         {
             return 0;

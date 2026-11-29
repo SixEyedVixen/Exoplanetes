@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Exoplanetes.Helpers;
 using Exoplanetes.Models;
 using Exoplanetes.Services;
 using Microsoft.CommandPalette.Extensions;
@@ -14,6 +15,9 @@ internal sealed class EditGameFormPayload
     public string? CustomTitle { get; set; }
     public string? CustomIconPath { get; set; }
     public string? LaunchArguments { get; set; }
+    public string? CompletionStatus { get; set; }
+    public string? SaveFolderPath { get; set; }
+    public string? ManualPlaytimeHours { get; set; }
     public string? RunAsAdmin { get; set; }
     public string? Pinned { get; set; }
     public string? Hidden { get; set; }
@@ -27,6 +31,9 @@ internal sealed class EditGameFormData
     public string CustomTitle { get; set; } = string.Empty;
     public string CustomIconPath { get; set; } = string.Empty;
     public string LaunchArguments { get; set; } = string.Empty;
+    public string CompletionStatus { get; set; } = "none";
+    public string SaveFolderPath { get; set; } = string.Empty;
+    public string ManualPlaytimeHours { get; set; } = string.Empty;
     public string RunAsAdmin { get; set; } = "false";
     public string Pinned { get; set; } = "false";
     public string Hidden { get; set; } = "false";
@@ -39,13 +46,15 @@ internal sealed partial class EditGameFormJsonContext : JsonSerializerContext;
 internal sealed partial class EditGamePage : ContentPage
 {
     private readonly GameEntry _game;
+    private readonly SettingsManager _settings;
     private readonly string _originalTitle;
     private readonly Action _onSaved;
     private readonly EditGameForm _form;
 
-    public EditGamePage(GameEntry game, Action onSaved, string? originalTitle = null)
+    public EditGamePage(GameEntry game, SettingsManager settings, Action onSaved, string? originalTitle = null)
     {
         _game = game;
+        _settings = settings;
         var existing = GameOverridesStore.Get(game.HistoryKey);
         _originalTitle = GameOverridesStore.NormalizeOptionalText(existing?.OriginalTitle)
             ?? GameOverridesStore.NormalizeOptionalText(originalTitle)
@@ -75,12 +84,26 @@ internal sealed partial class EditGamePage : ContentPage
 
     private void RefreshCommands()
     {
-        var isHidden = GameOverridesStore.Get(_game.HistoryKey)?.Hidden == true;
+        var existing = GameOverridesStore.Get(_game.HistoryKey);
+        var isHidden = existing?.Hidden == true;
+        var currentGame = _game with
+        {
+            SaveFolderPath = existing?.SaveFolderPath ?? _game.SaveFolderPath,
+        };
+
         var commands = new List<IContextItem>
         {
             new CommandContextItem(new BrowseCustomIconCommand(_game, _originalTitle, RefreshForm, _onSaved))
             {
                 RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.B),
+            },
+            new CommandContextItem(new BrowseSaveFolderCommand(_game, _originalTitle, RefreshForm, _onSaved))
+            {
+                RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, true, false, (int)VirtualKey.S),
+            },
+            new CommandContextItem(new BackupSaveCommand(currentGame, _settings))
+            {
+                RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, true, false, (int)VirtualKey.B),
             },
             new CommandContextItem(new ToggleHideGameCommand(_game, _originalTitle, isHidden, _onSaved)),
             new CommandContextItem(new ResetGameOverrideCommand(_game.HistoryKey, _originalTitle, _onSaved)),
@@ -121,7 +144,7 @@ internal sealed partial class EditGameForm : FormContent
                 },
                 {
                     "type": "TextBlock",
-                    "text": "Rename this game, choose a custom icon, configure launch arguments or UAC elevation, pin as favorite, or hide it. Use 'Browse Custom Icon...' in Actions (Ctrl+B) to pick an image.",
+                    "text": "Customize title, icon, launch arguments, completion status, save backup folder, prior playtime, UAC elevation, favorite pin, or visibility. Use Actions for 'Browse Custom Icon...' (Ctrl+B), 'Browse Save Folder...' (Ctrl+Shift+S), or 'Backup Save Game' (Ctrl+Shift+B).",
                     "wrap": true,
                     "isSubtle": true
                 },
@@ -138,6 +161,34 @@ internal sealed partial class EditGameForm : FormContent
                     "label": "Custom display name (leave blank for default)",
                     "placeholder": "${OriginalTitle}",
                     "value": "${CustomTitle}"
+                },
+                {
+                    "type": "Input.ChoiceSet",
+                    "id": "CompletionStatus",
+                    "label": "Play / Completion status",
+                    "value": "${CompletionStatus}",
+                    "choices": [
+                        { "title": "None", "value": "none" },
+                        { "title": "Playing", "value": "playing" },
+                        { "title": "Completed", "value": "completed" },
+                        { "title": "Backlog", "value": "backlog" },
+                        { "title": "On Hold", "value": "onhold" },
+                        { "title": "Dropped", "value": "dropped" }
+                    ]
+                },
+                {
+                    "type": "Input.Text",
+                    "id": "SaveFolderPath",
+                    "label": "Save game folder path (for built-in ZIP backup — leave blank to use Ludusavi)",
+                    "placeholder": "e.g. %APPDATA%\\MyGame\\Saves or use 'Browse Save Folder...' (Ctrl+Shift+S)",
+                    "value": "${SaveFolderPath}"
+                },
+                {
+                    "type": "Input.Text",
+                    "id": "ManualPlaytimeHours",
+                    "label": "Additional / prior playtime in hours (optional, e.g. 12.5)",
+                    "placeholder": "0",
+                    "value": "${ManualPlaytimeHours}"
                 },
                 {
                     "type": "Input.Text",
@@ -187,6 +238,15 @@ internal sealed partial class EditGameForm : FormContent
     public void RefreshData()
     {
         var existing = GameOverridesStore.Get(_game.HistoryKey);
+        var stats = LaunchHistory.GetStats(_game.HistoryKey);
+        var currentStatus = stats is not null
+            ? GameCompletionStatusExtensions.ParseOrDefault(stats.Status)
+            : _game.Status;
+
+        var manualHours = existing?.ManualPlaytimeOffsetMinutes is > 0
+            ? (existing.ManualPlaytimeOffsetMinutes.Value / 60.0).ToString("0.##", CultureInfo.InvariantCulture)
+            : string.Empty;
+
         var data = new EditGameFormData
         {
             OriginalTitle = existing?.OriginalTitle ?? _originalTitle,
@@ -195,6 +255,9 @@ internal sealed partial class EditGameForm : FormContent
             CustomTitle = existing?.CustomTitle ?? string.Empty,
             CustomIconPath = existing?.CustomIconPath ?? string.Empty,
             LaunchArguments = existing?.LaunchArguments ?? _game.LaunchArguments ?? string.Empty,
+            CompletionStatus = currentStatus.ToStorageValue(),
+            SaveFolderPath = existing?.SaveFolderPath ?? _game.SaveFolderPath ?? string.Empty,
+            ManualPlaytimeHours = manualHours,
             RunAsAdmin = (existing?.RunAsAdmin ?? _game.RunAsAdmin) ? "true" : "false",
             Pinned = (existing?.Pinned ?? _game.IsPinned) ? "true" : "false",
             Hidden = existing?.Hidden == true ? "true" : "false",
@@ -222,10 +285,56 @@ internal sealed partial class EditGameForm : FormContent
             return CommandResult.KeepOpen();
         }
 
+        var saveFolderPath = GameOverridesStore.NormalizeIconPath(parsed.SaveFolderPath);
+        if (!string.IsNullOrEmpty(saveFolderPath))
+        {
+            var expandedSaveFolder = Environment.ExpandEnvironmentVariables(saveFolderPath);
+            if (!Directory.Exists(expandedSaveFolder))
+            {
+                new ToastStatusMessage(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Save folder not found: {0}",
+                    expandedSaveFolder)).Show();
+                return CommandResult.KeepOpen();
+            }
+        }
+
+        long? manualPlaytimeOffsetMinutes = null;
+        var rawHours = GameOverridesStore.NormalizeOptionalText(parsed.ManualPlaytimeHours);
+        if (!string.IsNullOrEmpty(rawHours))
+        {
+            if (!double.TryParse(rawHours, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsedHours)
+                || double.IsNaN(parsedHours)
+                || double.IsInfinity(parsedHours)
+                || parsedHours < 0
+                || parsedHours > 100_000)
+            {
+                new ToastStatusMessage("Additional playtime must be a valid non-negative number of hours (e.g. 12.5).").Show();
+                return CommandResult.KeepOpen();
+            }
+
+            var minutes = (long)Math.Round(parsedHours * 60.0);
+            if (minutes > 0)
+            {
+                manualPlaytimeOffsetMinutes = minutes;
+            }
+        }
+
         var launchArguments = GameOverridesStore.NormalizeOptionalText(parsed.LaunchArguments);
         var runAsAdmin = bool.TryParse(parsed.RunAsAdmin, out var parsedAdmin) && parsedAdmin;
         var isPinned = bool.TryParse(parsed.Pinned, out var parsedPinned) && parsedPinned;
         var isHidden = bool.TryParse(parsed.Hidden, out var parsedHidden) && parsedHidden;
+
+        var nextStatus = GameCompletionStatusExtensions.ParseOrDefault(parsed.CompletionStatus);
+        var currentStats = LaunchHistory.GetStats(_game.HistoryKey);
+        var previousStatus = currentStats is not null
+            ? GameCompletionStatusExtensions.ParseOrDefault(currentStats.Status)
+            : _game.Status;
+
+        if (nextStatus != previousStatus)
+        {
+            LaunchHistory.SetStatus(_game, nextStatus);
+        }
 
         var updated = new GameOverride
         {
@@ -235,6 +344,8 @@ internal sealed partial class EditGameForm : FormContent
             CustomIconPath = customIconPath,
             LaunchArguments = launchArguments,
             RunAsAdmin = runAsAdmin,
+            SaveFolderPath = saveFolderPath,
+            ManualPlaytimeOffsetMinutes = manualPlaytimeOffsetMinutes,
             OriginalTitle = _originalTitle,
             StoreLabel = _game.StoreLabel,
         };
@@ -242,7 +353,7 @@ internal sealed partial class EditGameForm : FormContent
         GameOverridesStore.Save(_game.HistoryKey, updated);
         _onSaved();
 
-        if (updated.IsEmpty)
+        if (updated.IsEmpty && nextStatus == GameCompletionStatus.None)
         {
             new ToastStatusMessage(string.Format(
                 CultureInfo.InvariantCulture,
@@ -298,6 +409,42 @@ internal sealed partial class BrowseCustomIconCommand : InvokableCommand
                 CultureInfo.InvariantCulture,
                 "Updated custom icon: {0}",
                 Path.GetFileName(chosen))).Show();
+        }
+
+        return CommandResult.KeepOpen();
+    }
+}
+
+internal sealed partial class BrowseSaveFolderCommand : InvokableCommand
+{
+    private readonly GameEntry _game;
+    private readonly string _originalTitle;
+    private readonly Action _refreshForm;
+    private readonly Action _onChanged;
+
+    public override string Name => "Browse Save Folder...";
+    public override IconInfo Icon => new("\uE8DA");
+
+    public BrowseSaveFolderCommand(GameEntry game, string originalTitle, Action refreshForm, Action onChanged)
+    {
+        _game = game;
+        _originalTitle = originalTitle;
+        _refreshForm = refreshForm;
+        _onChanged = onChanged;
+    }
+
+    public override CommandResult Invoke()
+    {
+        var chosen = FolderPicker.PickFolder("Select this game's save folder for built-in ZIP backups");
+        if (!string.IsNullOrWhiteSpace(chosen))
+        {
+            GameOverridesStore.SetSaveFolder(_game, chosen, _originalTitle);
+            _refreshForm();
+            _onChanged();
+            new ToastStatusMessage(string.Format(
+                CultureInfo.InvariantCulture,
+                "Updated save folder: {0}",
+                chosen)).Show();
         }
 
         return CommandResult.KeepOpen();

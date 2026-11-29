@@ -23,7 +23,7 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         Icon = new IconInfo("\uE890");
         Title = "Manage Hidden, Pinned & Customized Games";
         Name = "Manage Hidden & Customized Games";
-        PlaceholderText = "Search hidden, pinned, renamed, custom-icon, args, or admin games...";
+        PlaceholderText = "Search hidden, pinned, renamed, icon, args, admin, save, or playtime games...";
 
         EmptyContent = new CommandItem(new GoBackFromOverridesCommand())
         {
@@ -171,7 +171,7 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
             }
 
             var map = new Dictionary<string, GameEntry>(StringComparer.OrdinalIgnoreCase);
-            foreach (var game in GameScanner.ScanUnfiltered(_settings))
+            foreach (var game in GameScanner.LoadCachedUnfiltered())
             {
                 map.TryAdd(game.HistoryKey, game);
             }
@@ -215,6 +215,14 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         {
             tags.Add(new Tag("Admin"));
         }
+        if (!string.IsNullOrWhiteSpace(ov.SaveFolderPath))
+        {
+            tags.Add(new Tag("Save Backup"));
+        }
+        if (ov.ManualPlaytimeOffsetMinutes is > 0)
+        {
+            tags.Add(new Tag("Playtime"));
+        }
 
         var subtitleParts = new List<string>();
         if (ov.Hidden)
@@ -238,6 +246,17 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         {
             subtitleParts.Add("Run as Admin");
         }
+        if (!string.IsNullOrWhiteSpace(ov.SaveFolderPath))
+        {
+            subtitleParts.Add("Save folder configured");
+        }
+        if (ov.ManualPlaytimeOffsetMinutes is > 0)
+        {
+            subtitleParts.Add(string.Format(
+                CultureInfo.InvariantCulture,
+                "+{0:0.0}h playtime",
+                ov.ManualPlaytimeOffsetMinutes.Value / 60.0));
+        }
         if (!string.IsNullOrWhiteSpace(ov.CustomIconPath))
         {
             subtitleParts.Add(string.Format(CultureInfo.InvariantCulture, "Icon: {0}", Path.GetFileName(ov.CustomIconPath)));
@@ -253,12 +272,12 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
 
         ICommand primaryCommand = ov.Hidden
             ? new UnhideGameCommand(entry.HistoryKey, entry.DisplayTitle, RefreshAll)
-            : new EditGamePage(entry.TargetGame, RefreshAll, entry.OriginalTitle);
+            : new EditGamePage(entry.TargetGame, _settings, RefreshAll, entry.OriginalTitle);
 
         var moreCommands = new List<IContextItem>();
         if (ov.Hidden)
         {
-            moreCommands.Add(new CommandContextItem(new EditGamePage(entry.TargetGame, RefreshAll, entry.OriginalTitle)));
+            moreCommands.Add(new CommandContextItem(new EditGamePage(entry.TargetGame, _settings, RefreshAll, entry.OriginalTitle)));
         }
         else
         {
@@ -322,7 +341,9 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
                 || (!string.IsNullOrWhiteSpace(entry.Override.CustomTitle) && "renamed".Contains(term, StringComparison.OrdinalIgnoreCase))
                 || (!string.IsNullOrWhiteSpace(entry.Override.CustomIconPath) && "icon".Contains(term, StringComparison.OrdinalIgnoreCase))
                 || (!string.IsNullOrWhiteSpace(entry.Override.LaunchArguments) && "args".Contains(term, StringComparison.OrdinalIgnoreCase))
-                || (entry.Override.RunAsAdmin && "admin".Contains(term, StringComparison.OrdinalIgnoreCase));
+                || (entry.Override.RunAsAdmin && "admin".Contains(term, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(entry.Override.SaveFolderPath) && ("save".Contains(term, StringComparison.OrdinalIgnoreCase) || "backup".Contains(term, StringComparison.OrdinalIgnoreCase)))
+                || (entry.Override.ManualPlaytimeOffsetMinutes is > 0 && "playtime".Contains(term, StringComparison.OrdinalIgnoreCase));
 
             if (!matched)
             {
@@ -351,6 +372,10 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         {
             return "Xbox";
         }
+        if (historyKey.StartsWith("quiver:", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Quiver";
+        }
         if (historyKey.StartsWith("local:", StringComparison.OrdinalIgnoreCase))
         {
             return "Local";
@@ -376,6 +401,7 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
             "epic" => StoreKind.Epic,
             "gog" => StoreKind.Gog,
             "xbox" => StoreKind.Xbox,
+            "quiver" => StoreKind.Quiver,
             "manual" => StoreKind.Manual,
             _ => StoreKind.Local,
         };

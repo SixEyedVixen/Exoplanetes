@@ -16,9 +16,14 @@ internal sealed class FolderFormPayload
     public string? ScanEpic { get; set; }
     public string? ScanGog { get; set; }
     public string? ScanXbox { get; set; }
+    public string? ScanQuiver { get; set; }
+    public string? QuiverFolder { get; set; }
     public string? ScanLocalFolders { get; set; }
     public string? ScanDepth { get; set; }
     public string? IncludeShortcuts { get; set; }
+    public string? TrackPlaytimeSessions { get; set; }
+    public string? SaveBackupFolder { get; set; }
+    public string? LudusaviPath { get; set; }
 }
 
 internal sealed class FolderFormData
@@ -28,9 +33,14 @@ internal sealed class FolderFormData
     public string ScanEpic { get; set; } = "true";
     public string ScanGog { get; set; } = "true";
     public string ScanXbox { get; set; } = "true";
+    public string ScanQuiver { get; set; } = "true";
+    public string QuiverFolder { get; set; } = string.Empty;
     public string ScanLocalFolders { get; set; } = "true";
     public string ScanDepth { get; set; } = "2";
     public string IncludeShortcuts { get; set; } = "true";
+    public string TrackPlaytimeSessions { get; set; } = "true";
+    public string SaveBackupFolder { get; set; } = string.Empty;
+    public string LudusaviPath { get; set; } = string.Empty;
 }
 
 [JsonSerializable(typeof(FolderFormPayload))]
@@ -41,19 +51,24 @@ internal sealed partial class ManageFoldersPage : ContentPage
 {
     private readonly ManageFoldersForm _form;
 
-    public ManageFoldersPage(SettingsManager settings, Action onSaved)
+    public ManageFoldersPage(SettingsManager settings, Action onSaved, Func<int> onScanNow)
     {
         _form = new ManageFoldersForm(settings, onSaved);
 
         Icon = new IconInfo("\uE8B7");
-        Title = "Configure Game Scan Folders";
-        Name = "Configure Folders & Sources";
+        Title = "Configure Game Scan Sources, Playtime & Backups";
+        Name = "Configure Sources, Playtime & Backups";
         Commands = [
+            new CommandContextItem(new ScanLibraryCommand(onScanNow))
+            {
+                RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.R),
+            },
             new CommandContextItem(new MultiAddGamesCommand(onSaved))
             {
                 RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, true, false, (int)VirtualKey.A),
             },
             new CommandContextItem(new BrowseAndAddFolderCommand(settings, RefreshForm, onSaved)),
+            new CommandContextItem(new OpenBackupsFolderCommand(settings)),
         ];
     }
 
@@ -88,13 +103,13 @@ internal sealed partial class ManageFoldersForm : FormContent
             "body": [
                 {
                     "type": "TextBlock",
-                    "text": "Exoplanetes Game Sources & Local Folders",
+                    "text": "Exoplanetes Sources, Playtime & Save Backups",
                     "weight": "Bolder",
                     "size": "Medium"
                 },
                 {
                     "type": "TextBlock",
-                    "text": "Enter one folder per line or separate folders with semicolons (;). Use the bottom-right Actions menu to 'Multi-Add Game Files...' (Ctrl+Shift+A) or 'Browse & Add Folder...'.",
+                    "text": "Exoplanetes only scans drives when you explicitly run 'Scan / Refresh Game Library' (Ctrl+R). Enter one local folder per line or separate with semicolons (;). Use Actions to Scan Now (Ctrl+R), Multi-Add Game Files (Ctrl+Shift+A), or Browse & Add Folder.",
                     "wrap": true,
                     "isSubtle": true
                 },
@@ -152,12 +167,45 @@ internal sealed partial class ManageFoldersForm : FormContent
                     "id": "ScanXbox",
                     "title": "Scan Xbox / PC Game Pass library",
                     "value": "${ScanXbox}"
+                },
+                {
+                    "type": "Input.Toggle",
+                    "id": "ScanQuiver",
+                    "title": "Scan Quiver / RecompLauncher library",
+                    "value": "${ScanQuiver}"
+                },
+                {
+                    "type": "Input.Text",
+                    "id": "QuiverFolder",
+                    "label": "Custom Quiver / RecompLauncher folder (optional — blank auto-detects %APPDATA%)",
+                    "placeholder": "%APPDATA%\\com.quiverlauncher.app",
+                    "value": "${QuiverFolder}"
+                },
+                {
+                    "type": "Input.Toggle",
+                    "id": "TrackPlaytimeSessions",
+                    "title": "Track playtime sessions on launch (0% idle CPU)",
+                    "value": "${TrackPlaytimeSessions}"
+                },
+                {
+                    "type": "Input.Text",
+                    "id": "SaveBackupFolder",
+                    "label": "Save backup destination folder (blank defaults to Documents\\Exoplanetes Backups)",
+                    "placeholder": "D:\\Backups\\GameSaves",
+                    "value": "${SaveBackupFolder}"
+                },
+                {
+                    "type": "Input.Text",
+                    "id": "LudusaviPath",
+                    "label": "Ludusavi CLI executable path (optional — blank auto-detects ludusavi.exe in PATH)",
+                    "placeholder": "C:\\Tools\\ludusavi.exe",
+                    "value": "${LudusaviPath}"
                 }
             ],
             "actions": [
                 {
                     "type": "Action.Submit",
-                    "title": "Save & Rescan"
+                    "title": "Save Settings"
                 }
             ]
         }
@@ -176,9 +224,14 @@ internal sealed partial class ManageFoldersForm : FormContent
             ScanEpic = _settings.ScanEpic ? "true" : "false",
             ScanGog = _settings.ScanGog ? "true" : "false",
             ScanXbox = _settings.ScanXbox ? "true" : "false",
+            ScanQuiver = _settings.ScanQuiver ? "true" : "false",
+            QuiverFolder = _settings.QuiverFolder,
             ScanLocalFolders = _settings.ScanLocalFolders ? "true" : "false",
             ScanDepth = _settings.ScanDepth.ToString(CultureInfo.InvariantCulture),
             IncludeShortcuts = _settings.IncludeShortcuts ? "true" : "false",
+            TrackPlaytimeSessions = _settings.TrackPlaytimeSessions ? "true" : "false",
+            SaveBackupFolder = _settings.SaveBackupFolder,
+            LudusaviPath = _settings.LudusaviPath,
         };
         DataJson = JsonSerializer.Serialize(data, FolderFormJsonContext.Default.FolderFormData);
     }
@@ -197,13 +250,18 @@ internal sealed partial class ManageFoldersForm : FormContent
             scanEpic: ParseBool(parsed.ScanEpic, true),
             scanGog: ParseBool(parsed.ScanGog, true),
             scanXbox: ParseBool(parsed.ScanXbox, true),
+            scanQuiver: ParseBool(parsed.ScanQuiver, true),
+            quiverFolder: (parsed.QuiverFolder ?? string.Empty).Trim().Trim('"'),
             scanLocalFolders: ParseBool(parsed.ScanLocalFolders, true),
             localFolders: normalizedFolders,
             scanDepth: parsed.ScanDepth is "1" or "2" or "3" ? parsed.ScanDepth : "2",
-            includeShortcuts: ParseBool(parsed.IncludeShortcuts, true));
+            includeShortcuts: ParseBool(parsed.IncludeShortcuts, true),
+            trackPlaytimeSessions: ParseBool(parsed.TrackPlaytimeSessions, true),
+            saveBackupFolder: (parsed.SaveBackupFolder ?? string.Empty).Trim().Trim('"'),
+            ludusaviPath: (parsed.LudusaviPath ?? string.Empty).Trim().Trim('"'));
 
         _onSaved();
-        new ToastStatusMessage("Saved game scan sources and rescanned.").Show();
+        new ToastStatusMessage("Saved settings. Press Ctrl+R or click 'Scan / Refresh Game Library' to scan drives.").Show();
         return CommandResult.GoBack();
     }
 
@@ -215,16 +273,16 @@ internal sealed partial class BrowseAndAddFolderCommand : InvokableCommand
 {
     private readonly SettingsManager _settings;
     private readonly Action _onFolderPicked;
-    private readonly Action _onRescan;
+    private readonly Action _onSaved;
 
     public override string Name => "Browse & Add Folder...";
     public override IconInfo Icon => new("\uE8DA");
 
-    public BrowseAndAddFolderCommand(SettingsManager settings, Action onFolderPicked, Action onRescan)
+    public BrowseAndAddFolderCommand(SettingsManager settings, Action onFolderPicked, Action onSaved)
     {
         _settings = settings;
         _onFolderPicked = onFolderPicked;
-        _onRescan = onRescan;
+        _onSaved = onSaved;
     }
 
     public override CommandResult Invoke()
@@ -234,8 +292,11 @@ internal sealed partial class BrowseAndAddFolderCommand : InvokableCommand
         {
             var added = _settings.AddLocalFolder(chosen);
             _onFolderPicked();
-            _onRescan();
-            new ToastStatusMessage(added ? $"Added folder: {chosen}" : $"Folder already added: {chosen}").Show();
+            _onSaved();
+            var message = added
+                ? string.Format(CultureInfo.InvariantCulture, "Added folder: {0}. Press Ctrl+R to scan it.", chosen)
+                : string.Format(CultureInfo.InvariantCulture, "Folder already added: {0}", chosen);
+            new ToastStatusMessage(message).Show();
         }
         return CommandResult.KeepOpen();
     }

@@ -9,8 +9,9 @@ namespace Exoplanetes.Services;
 internal sealed partial class GameOverridesJsonContext : JsonSerializerContext;
 
 /// <summary>
-/// Persists per-game visibility, pin, title, icon, launch arguments, and elevation overrides
-/// in %APPDATA%\Exoplanetes\overrides.json with a write-through in-memory cache.
+/// Persists per-game visibility, pin, title, icon, launch arguments, elevation,
+/// save folder, and playtime offset overrides in %APPDATA%\Exoplanetes\overrides.json
+/// with a write-through in-memory cache.
 /// </summary>
 internal static class GameOverridesStore
 {
@@ -96,7 +97,9 @@ internal static class GameOverridesStore
                 if (!string.IsNullOrWhiteSpace(ov.CustomTitle)
                     || !string.IsNullOrWhiteSpace(ov.CustomIconPath)
                     || !string.IsNullOrWhiteSpace(ov.LaunchArguments)
-                    || ov.RunAsAdmin)
+                    || !string.IsNullOrWhiteSpace(ov.SaveFolderPath)
+                    || ov.RunAsAdmin
+                    || ov.ManualPlaytimeOffsetMinutes is > 0)
                 {
                     customizedCount++;
                 }
@@ -124,6 +127,8 @@ internal static class GameOverridesStore
                 CustomIconPath = NormalizeIconPath(entry.CustomIconPath),
                 LaunchArguments = NormalizeOptionalText(entry.LaunchArguments),
                 RunAsAdmin = entry.RunAsAdmin,
+                SaveFolderPath = NormalizeIconPath(entry.SaveFolderPath),
+                ManualPlaytimeOffsetMinutes = entry.ManualPlaytimeOffsetMinutes is > 0 ? entry.ManualPlaytimeOffsetMinutes : null,
                 OriginalTitle = NormalizeOptionalText(entry.OriginalTitle),
                 StoreLabel = NormalizeOptionalText(entry.StoreLabel),
             };
@@ -165,6 +170,8 @@ internal static class GameOverridesStore
                     CustomIconPath = NormalizeIconPath(existing?.CustomIconPath),
                     LaunchArguments = NormalizeOptionalText(existing?.LaunchArguments),
                     RunAsAdmin = existing?.RunAsAdmin ?? false,
+                    SaveFolderPath = NormalizeIconPath(existing?.SaveFolderPath),
+                    ManualPlaytimeOffsetMinutes = existing?.ManualPlaytimeOffsetMinutes is > 0 ? existing.ManualPlaytimeOffsetMinutes : null,
                     OriginalTitle = NormalizeOptionalText(existing?.OriginalTitle) ?? game.Title,
                     StoreLabel = NormalizeOptionalText(existing?.StoreLabel) ?? game.StoreLabel,
                 };
@@ -256,6 +263,8 @@ internal static class GameOverridesStore
                 CustomIconPath = NormalizeIconPath(existing?.CustomIconPath),
                 LaunchArguments = NormalizeOptionalText(existing?.LaunchArguments),
                 RunAsAdmin = existing?.RunAsAdmin ?? false,
+                SaveFolderPath = NormalizeIconPath(existing?.SaveFolderPath),
+                ManualPlaytimeOffsetMinutes = existing?.ManualPlaytimeOffsetMinutes is > 0 ? existing.ManualPlaytimeOffsetMinutes : null,
                 OriginalTitle = NormalizeOptionalText(existing?.OriginalTitle) ?? game.Title,
                 StoreLabel = NormalizeOptionalText(existing?.StoreLabel) ?? game.StoreLabel,
             };
@@ -289,6 +298,44 @@ internal static class GameOverridesStore
                 CustomIconPath = NormalizeIconPath(iconPath),
                 LaunchArguments = NormalizeOptionalText(existing?.LaunchArguments),
                 RunAsAdmin = existing?.RunAsAdmin ?? false,
+                SaveFolderPath = NormalizeIconPath(existing?.SaveFolderPath),
+                ManualPlaytimeOffsetMinutes = existing?.ManualPlaytimeOffsetMinutes is > 0 ? existing.ManualPlaytimeOffsetMinutes : null,
+                OriginalTitle = NormalizeOptionalText(existing?.OriginalTitle)
+                    ?? NormalizeOptionalText(originalTitle)
+                    ?? game.Title,
+                StoreLabel = NormalizeOptionalText(existing?.StoreLabel) ?? game.StoreLabel,
+            };
+
+            if (updated.IsEmpty)
+            {
+                overrides.Remove(game.HistoryKey);
+            }
+            else
+            {
+                overrides[game.HistoryKey] = updated;
+            }
+
+            WriteCoreLocked(overrides);
+        }
+    }
+
+    public static void SetSaveFolder(GameEntry game, string? saveFolderPath, string? originalTitle = null)
+    {
+        lock (FileLock)
+        {
+            var overrides = GetCacheLocked();
+            overrides.TryGetValue(game.HistoryKey, out var existing);
+
+            var updated = new GameOverride
+            {
+                Hidden = existing?.Hidden ?? false,
+                Pinned = existing?.Pinned ?? false,
+                CustomTitle = NormalizeOptionalText(existing?.CustomTitle),
+                CustomIconPath = NormalizeIconPath(existing?.CustomIconPath),
+                LaunchArguments = NormalizeOptionalText(existing?.LaunchArguments),
+                RunAsAdmin = existing?.RunAsAdmin ?? false,
+                SaveFolderPath = NormalizeIconPath(saveFolderPath),
+                ManualPlaytimeOffsetMinutes = existing?.ManualPlaytimeOffsetMinutes is > 0 ? existing.ManualPlaytimeOffsetMinutes : null,
                 OriginalTitle = NormalizeOptionalText(existing?.OriginalTitle)
                     ?? NormalizeOptionalText(originalTitle)
                     ?? game.Title,
@@ -424,6 +471,8 @@ internal static class GameOverridesStore
         CustomIconPath = source.CustomIconPath,
         LaunchArguments = source.LaunchArguments,
         RunAsAdmin = source.RunAsAdmin,
+        SaveFolderPath = source.SaveFolderPath,
+        ManualPlaytimeOffsetMinutes = source.ManualPlaytimeOffsetMinutes,
         OriginalTitle = source.OriginalTitle,
         StoreLabel = source.StoreLabel,
     };

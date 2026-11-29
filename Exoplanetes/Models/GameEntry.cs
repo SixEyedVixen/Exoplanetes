@@ -6,8 +6,60 @@ internal enum StoreKind
     Epic,
     Gog,
     Xbox,
+    Quiver,
     Local,
     Manual,
+}
+
+internal enum GameCompletionStatus
+{
+    None = 0,
+    Playing = 1,
+    Completed = 2,
+    Backlog = 3,
+    OnHold = 4,
+    Dropped = 5,
+}
+
+internal static class GameCompletionStatusExtensions
+{
+    public static string ToDisplayLabel(this GameCompletionStatus status) => status switch
+    {
+        GameCompletionStatus.Playing => "Playing",
+        GameCompletionStatus.Completed => "Completed",
+        GameCompletionStatus.Backlog => "Backlog",
+        GameCompletionStatus.OnHold => "On Hold",
+        GameCompletionStatus.Dropped => "Dropped",
+        _ => string.Empty,
+    };
+
+    public static GameCompletionStatus ParseOrDefault(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return GameCompletionStatus.None;
+        }
+
+        return raw.Trim().ToLowerInvariant() switch
+        {
+            "playing" => GameCompletionStatus.Playing,
+            "completed" or "done" or "finished" => GameCompletionStatus.Completed,
+            "backlog" => GameCompletionStatus.Backlog,
+            "onhold" or "on hold" => GameCompletionStatus.OnHold,
+            "dropped" => GameCompletionStatus.Dropped,
+            _ => GameCompletionStatus.None,
+        };
+    }
+
+    public static string ToStorageValue(this GameCompletionStatus status) => status switch
+    {
+        GameCompletionStatus.Playing => "playing",
+        GameCompletionStatus.Completed => "completed",
+        GameCompletionStatus.Backlog => "backlog",
+        GameCompletionStatus.OnHold => "onhold",
+        GameCompletionStatus.Dropped => "dropped",
+        _ => "none",
+    };
 }
 
 internal sealed record GameEntry(
@@ -24,7 +76,11 @@ internal sealed record GameEntry(
     long? PlaytimeMinutes = null,
     bool IsPinned = false,
     string? LaunchArguments = null,
-    bool RunAsAdmin = false)
+    bool RunAsAdmin = false,
+    GameCompletionStatus Status = GameCompletionStatus.None,
+    long? CompletedUnix = null,
+    int LaunchCount = 0,
+    string? SaveFolderPath = null)
 {
     public string StoreLabel => Store switch
     {
@@ -32,6 +88,7 @@ internal sealed record GameEntry(
         StoreKind.Epic => "Epic Games",
         StoreKind.Gog => "GOG",
         StoreKind.Xbox => "Xbox",
+        StoreKind.Quiver => "Quiver",
         StoreKind.Local => "Local",
         StoreKind.Manual => "Manual",
         _ => "Game",

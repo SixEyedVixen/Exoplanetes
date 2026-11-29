@@ -1,0 +1,57 @@
+namespace Exoplanetes.Models;
+
+internal sealed class CachedGameDto
+{
+    public int Store { get; set; }
+    public string SourceId { get; set; } = string.Empty;
+    public string Title { get; set; } = string.Empty;
+    public string InstallDir { get; set; } = string.Empty;
+    public string LaunchTarget { get; set; } = string.Empty;
+    public string? WorkingDir { get; set; }
+    public string? IconPath { get; set; }
+    public string? HeroPath { get; set; }
+    public string? HeroUrl { get; set; }
+    public long? LastPlayedUnix { get; set; }
+    public long? PlaytimeMinutes { get; set; }
+    public string? LaunchArguments { get; set; }
+
+    public static CachedGameDto FromGameEntry(GameEntry game) => new()
+    {
+        Store = (int)game.Store,
+        SourceId = game.SourceId,
+        Title = game.Title,
+        InstallDir = game.InstallDir,
+        LaunchTarget = game.LaunchTarget,
+        WorkingDir = game.WorkingDir,
+        IconPath = game.IconPath,
+        HeroPath = game.HeroPath,
+        HeroUrl = game.HeroUrl,
+        LastPlayedUnix = game.LastPlayedUnix,
+        PlaytimeMinutes = game.PlaytimeMinutes,
+        LaunchArguments = game.LaunchArguments,
+    };
+
+    public GameEntry ToGameEntry()
+    {
+        var store = Enum.IsDefined(typeof(StoreKind), Store) ? (StoreKind)Store : StoreKind.Local;
+        return new GameEntry(
+            Store: store,
+            SourceId: SourceId,
+            Title: Title,
+            InstallDir: InstallDir,
+            LaunchTarget: LaunchTarget,
+            WorkingDir: WorkingDir,
+            IconPath: IconPath,
+            HeroPath: HeroPath,
+            HeroUrl: HeroUrl,
+            LastPlayedUnix: LastPlayedUnix,
+            PlaytimeMinutes: PlaytimeMinutes,
+            LaunchArguments: LaunchArguments);
+    }
+}
+
+internal sealed class LibraryCacheFile
+{
+    public long LastScannedUnix { get; set; }
+    public List<CachedGameDto> Games { get; set; } = [];
+}

@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Exoplanetes.Helpers;
 using Exoplanetes.Models;
 using Exoplanetes.Services;
 using Microsoft.CommandPalette.Extensions;
@@ -39,23 +38,21 @@ internal sealed partial class BulkChecklistJsonContext : JsonSerializerContext;
 /// </summary>
 internal sealed partial class BulkManageGamesPage : DynamicListPage
 {
-    private readonly SettingsManager _settings;
     private readonly Action _onChanged;
     private readonly HashSet<string> _selectedKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _scanLock = new();
     private IReadOnlyList<IndexedBulkEntry> _visibleGames = [];
     private string _currentSearch = string.Empty;
-    private bool _hasScanned;
+    private bool _hasLoaded;
 
-    public BulkManageGamesPage(SettingsManager settings, Action onChanged)
+    public BulkManageGamesPage(Action onChanged)
     {
-        _settings = settings;
         _onChanged = onChanged;
 
         Icon = new IconInfo("\uE762");
         Title = "Bulk Hide / Remove Games";
         Name = "Bulk Hide / Remove Games...";
-        PlaceholderText = "Filter by title, acronym, store (e.g. local:, steam:), or folder — Enter toggles [✓]...";
+        PlaceholderText = "Filter by title, acronym, store (e.g. local:, quiver:, steam:), or folder — Enter toggles [✓]...";
 
         EmptyContent = new CommandItem(new GoBackFromBulkCommand())
         {
@@ -75,7 +72,10 @@ internal sealed partial class BulkManageGamesPage : DynamicListPage
     {
         var snapshot = GetVisibleGames();
         var parsedQuery = FuzzySearch.ParseQuery(_currentSearch);
-        var hasQuery = parsedQuery.StoreFilter.HasValue || parsedQuery.PinnedOnly || parsedQuery.Terms.Length > 0;
+        var hasQuery = parsedQuery.StoreFilter.HasValue
+            || parsedQuery.StatusFilter.HasValue
+            || parsedQuery.PinnedOnly
+            || parsedQuery.Terms.Length > 0;
 
         List<IndexedBulkEntry> filtered;
         if (!hasQuery)
@@ -338,10 +338,10 @@ internal sealed partial class BulkManageGamesPage : DynamicListPage
     {
         lock (_scanLock)
         {
-            if (!_hasScanned)
+            if (!_hasLoaded)
             {
-                _visibleGames = BuildIndexedEntries(GameScanner.ScanAll(_settings));
-                _hasScanned = true;
+                _visibleGames = BuildIndexedEntries(GameScanner.LoadCached());
+                _hasLoaded = true;
             }
             return _visibleGames;
         }
@@ -351,8 +351,8 @@ internal sealed partial class BulkManageGamesPage : DynamicListPage
     {
         lock (_scanLock)
         {
-            _visibleGames = BuildIndexedEntries(GameScanner.ScanAll(_settings));
-            _hasScanned = true;
+            _visibleGames = BuildIndexedEntries(GameScanner.LoadCached());
+            _hasLoaded = true;
         }
     }
 
@@ -374,11 +374,12 @@ internal sealed partial class BulkManageGamesPage : DynamicListPage
     {
         StoreKind.Manual => 0,
         StoreKind.Local => 1,
-        StoreKind.Steam => 2,
-        StoreKind.Epic => 3,
-        StoreKind.Gog => 4,
-        StoreKind.Xbox => 5,
-        _ => 6,
+        StoreKind.Quiver => 2,
+        StoreKind.Steam => 3,
+        StoreKind.Epic => 4,
+        StoreKind.Gog => 5,
+        StoreKind.Xbox => 6,
+        _ => 7,
     };
 
     private sealed record IndexedBulkEntry(

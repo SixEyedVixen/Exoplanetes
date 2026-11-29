@@ -24,18 +24,27 @@ public sealed partial class ExoplanetesCommandsProvider : CommandProvider
             new CommandItem(_gamesPage)
             {
                 Title = "Exoplanetes",
-                Subtitle = "Search and launch Steam, Epic, GOG, Xbox, and local games",
+                Subtitle = "Search and launch Steam, Epic, GOG, Xbox, Quiver, and local games",
                 MoreCommands = [
-                    new CommandContextItem(new MultiAddGamesCommand(_gamesPage.Rescan))
+                    new CommandContextItem(new ScanLibraryCommand(_gamesPage.ScanLibrary))
+                    {
+                        RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.R),
+                    },
+                    new CommandContextItem(new PlayHistoryPage(_settingsManager, _gamesPage.ReloadFromCache))
+                    {
+                        RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.L),
+                    },
+                    new CommandContextItem(new MultiAddGamesCommand(_gamesPage.ReloadFromCache))
                     {
                         RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, true, false, (int)VirtualKey.A),
                     },
-                    new CommandContextItem(new BulkManageGamesPage(_settingsManager, _gamesPage.Rescan))
+                    new CommandContextItem(new BulkManageGamesPage(_gamesPage.ReloadFromCache))
                     {
                         RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, true, false, (int)VirtualKey.H),
                     },
-                    new CommandContextItem(new ManageFoldersPage(_settingsManager, _gamesPage.Rescan)),
-                    new CommandContextItem(new RescanGamesCommand(_gamesPage.Rescan)),
+                    new CommandContextItem(new ManageFoldersPage(_settingsManager, _gamesPage.ReloadFromCache, _gamesPage.ScanLibrary)),
+                    new CommandContextItem(new BackupAllSavesCommand(_settingsManager)),
+                    new CommandContextItem(new OpenBackupsFolderCommand(_settingsManager)),
                     new CommandContextItem(_settingsManager.Settings.SettingsPage),
                 ],
             },
