@@ -76,7 +76,7 @@ A fast, lightweight, keyboard-first game launcher extension for **Microsoft Powe
 3. Build and register the extension:
 
 ```powershell
-dotnet publish Exoplanetes\Exoplanetes.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained false -o publish
+dotnet publish Exoplanetes\Exoplanetes.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true -o publish
 Add-AppxPackage -Register "$PWD\publish\AppxManifest.xml" -ForceApplicationShutdown
 ```
 
