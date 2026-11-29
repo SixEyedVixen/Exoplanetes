@@ -1014,7 +1014,9 @@ internal static class AchievementService
                 if (fi.Length > 0 && fi.Length <= MaxMd5HashRomBytes)
                 {
                     using var stream = File.OpenRead(romPath);
+#pragma warning disable CA5351 // RetroAchievements ROM identification API specifically requires MD5 hashes.
                     var hashBytes = await MD5.HashDataAsync(stream).ConfigureAwait(false);
+#pragma warning restore CA5351
                     var md5Hex = Convert.ToHexString(hashBytes).ToLowerInvariant();
 
                     foreach (var entry in list)

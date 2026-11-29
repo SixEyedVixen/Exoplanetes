@@ -98,13 +98,13 @@ internal sealed partial class BacklogRoulettePage : DynamicListPage
         {
             subtitleParts.Add(PlayHistoryPage.FormatDurationMinutes(picked.PlaytimeMinutes.Value));
         }
-        if (picked.AchievementsTotal is > 0)
+        if (picked.AchievementsTotal > 0)
         {
             subtitleParts.Add(string.Format(
                 CultureInfo.InvariantCulture,
                 "Achievements {0}/{1}",
-                picked.AchievementsUnlocked ?? 0,
-                picked.AchievementsTotal.Value));
+                picked.AchievementsUnlocked,
+                picked.AchievementsTotal));
         }
 
         var tags = new List<Tag>(3)
@@ -268,13 +268,13 @@ internal sealed partial class BacklogRoulettePage : DynamicListPage
             sb.Append("**ROM:** `").Append(Path.GetFileName(game.RomPath)).AppendLine("`");
         }
 
-        if (game.AchievementsTotal is > 0)
+        if (game.AchievementsTotal > 0)
         {
             sb.AppendLine();
             sb.Append("**Achievements:** ")
-                .Append((game.AchievementsUnlocked ?? 0).ToString(CultureInfo.InvariantCulture))
+                .Append(game.AchievementsUnlocked.ToString(CultureInfo.InvariantCulture))
                 .Append('/')
-                .Append(game.AchievementsTotal.Value.ToString(CultureInfo.InvariantCulture));
+                .Append(game.AchievementsTotal.ToString(CultureInfo.InvariantCulture));
             if (!string.IsNullOrWhiteSpace(game.AchievementsSource))
             {
                 sb.Append(" (").Append(game.AchievementsSource).Append(')');

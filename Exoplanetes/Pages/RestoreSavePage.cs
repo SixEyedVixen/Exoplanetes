@@ -71,7 +71,7 @@ internal sealed partial class RestoreSavePage : DynamicListPage
                 snap.EntryCount,
                 SaveBackupService.FormatBytes(snap.SizeBytes));
 
-            items.Add(new ListItem(new RestoreZipSnapshotCommand(effectiveGame, snap.FilePath, _settings, RaiseItemsChanged))
+            items.Add(new ListItem(new RestoreZipSnapshotCommand(effectiveGame, snap.FilePath, _settings, () => RaiseItemsChanged()))
             {
                 Title = snap.FileName,
                 Subtitle = subtitle,

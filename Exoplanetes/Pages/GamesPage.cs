@@ -539,14 +539,13 @@ internal sealed partial class GamesPage : DynamicListPage
             subtitleParts.Add(PlayHistoryPage.FormatDurationMinutes(game.PlaytimeMinutes.Value));
         }
 
-        if (game.AchievementsTotal is > 0)
+        if (game.AchievementsTotal > 0)
         {
-            var unlocked = game.AchievementsUnlocked ?? 0;
             subtitleParts.Add(string.Format(
                 CultureInfo.InvariantCulture,
                 "★ {0}/{1}",
-                unlocked,
-                game.AchievementsTotal.Value));
+                game.AchievementsUnlocked,
+                game.AchievementsTotal));
         }
 
         if (game.RunAsAdmin)
@@ -569,13 +568,13 @@ internal sealed partial class GamesPage : DynamicListPage
             tags.Add(new Tag(statusLabel));
         }
         tags.Add(new Tag(game.StoreLabel));
-        if (game.AchievementsTotal is > 0)
+        if (game.AchievementsTotal > 0)
         {
             tags.Add(new Tag(string.Format(
                 CultureInfo.InvariantCulture,
                 "{0}/{1}",
-                game.AchievementsUnlocked ?? 0,
-                game.AchievementsTotal.Value)));
+                game.AchievementsUnlocked,
+                game.AchievementsTotal)));
         }
         if (!string.IsNullOrWhiteSpace(game.GameNote))
         {
@@ -689,15 +688,15 @@ internal sealed partial class GamesPage : DynamicListPage
             body.AppendLine();
         }
 
-        if (game.AchievementsTotal is > 0)
+        if (game.AchievementsTotal > 0)
         {
-            var unlocked = game.AchievementsUnlocked ?? 0;
-            var pct = (unlocked * 100.0) / game.AchievementsTotal.Value;
+            var unlocked = game.AchievementsUnlocked;
+            var pct = (unlocked * 100.0) / game.AchievementsTotal;
             body.AppendLine();
             body.Append("**Achievements:** ")
                 .Append(unlocked.ToString(CultureInfo.InvariantCulture))
                 .Append(" / ")
-                .Append(game.AchievementsTotal.Value.ToString(CultureInfo.InvariantCulture))
+                .Append(game.AchievementsTotal.ToString(CultureInfo.InvariantCulture))
                 .Append(" (")
                 .Append(pct.ToString("0", CultureInfo.InvariantCulture))
                 .Append("%)");

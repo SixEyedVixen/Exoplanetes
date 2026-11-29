@@ -1496,7 +1496,7 @@ internal static class EmulatorScanner
         }
     }
 
-    private static IEnumerable<string> SafeEnumerateDirectories(string dir)
+    private static string[] SafeEnumerateDirectories(string dir)
     {
         try
         {
