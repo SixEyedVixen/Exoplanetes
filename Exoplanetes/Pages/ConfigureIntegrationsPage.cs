@@ -21,6 +21,8 @@ internal sealed class IntegrationsFormPayload
     public string? EnableIgdbArtwork { get; set; }
     public string? IgdbClientId { get; set; }
     public string? IgdbClientSecret { get; set; }
+    public string? AlertRarityEnabled { get; set; }
+    public string? RetroAchievementsLiveAlerts { get; set; }
 }
 
 internal sealed class IntegrationsFormData
@@ -37,6 +39,8 @@ internal sealed class IntegrationsFormData
     public string EnableIgdbArtwork { get; set; } = "false";
     public string IgdbClientId { get; set; } = string.Empty;
     public string IgdbClientSecret { get; set; } = string.Empty;
+    public string AlertRarityEnabled { get; set; } = "false";
+    public string RetroAchievementsLiveAlerts { get; set; } = "true";
 }
 
 [JsonSerializable(typeof(IntegrationsFormPayload))]
@@ -155,6 +159,12 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
                 },
                 {
                     "type": "Input.Toggle",
+                    "id": "AlertRarityEnabled",
+                    "title": "Show Steam rarity in alerts (looks up global unlock % from Steam's public stats, no key, cached 7 days)",
+                    "value": "${AlertRarityEnabled}"
+                },
+                {
+                    "type": "Input.Toggle",
                     "id": "EnableRetroAchievements",
                     "title": "Enable RetroAchievements (Emulators Only — never activates for PC store games)",
                     "value": "${EnableRetroAchievements}"
@@ -167,10 +177,17 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
                     "value": "${RetroAchievementsUsername}"
                 },
                 {
+                    "type": "Input.Toggle",
+                    "id": "RetroAchievementsLiveAlerts",
+                    "title": "Live RetroAchievements alerts while an emulator game is running (checks about once a minute, stops when the game closes)",
+                    "value": "${RetroAchievementsLiveAlerts}"
+                },
+                {
                     "type": "Input.Text",
                     "id": "RetroAchievementsApiKey",
                     "label": "RetroAchievements Web API Key (RetroAchievements.org -> Settings -> Keys)",
-                    "placeholder": "Paste your RetroAchievements Web API key",
+                    "placeholder": "Paste your RetroAchievements Web API key (saved encrypted)",
+                    "style": "password",
                     "value": "${RetroAchievementsApiKey}"
                 },
                 {
@@ -190,7 +207,8 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
                     "type": "Input.Text",
                     "id": "IgdbClientSecret",
                     "label": "IGDB / Twitch Client Secret (only used when IGDB Artwork is toggled ON)",
-                    "placeholder": "Free Twitch Developer Client Secret",
+                    "placeholder": "Free Twitch Developer Client Secret (saved encrypted)",
+                    "style": "password",
                     "value": "${IgdbClientSecret}"
                 }
             ],
@@ -222,6 +240,8 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
             EnableIgdbArtwork = _settings.EnableIgdbArtwork ? "true" : "false",
             IgdbClientId = _settings.IgdbClientId,
             IgdbClientSecret = _settings.IgdbClientSecret,
+            AlertRarityEnabled = _settings.AlertRarityEnabled ? "true" : "false",
+            RetroAchievementsLiveAlerts = _settings.RetroAchievementsLiveAlerts ? "true" : "false",
         };
 
         DataJson = JsonSerializer.Serialize(data, IntegrationsFormJsonContext.Default.IntegrationsFormData);
@@ -237,6 +257,10 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
 
         static bool ParseBool(string? value, bool fallback) =>
             bool.TryParse(value, out var b) ? b : fallback;
+
+        _settings.UpdateLiveAlertExtras(
+            alertRarityEnabled: ParseBool(parsed.AlertRarityEnabled, _settings.AlertRarityEnabled),
+            retroAchievementsLiveAlerts: ParseBool(parsed.RetroAchievementsLiveAlerts, _settings.RetroAchievementsLiveAlerts));
 
         _settings.UpdateIntegrationsConfiguration(
             scanEmulators: ParseBool(parsed.ScanEmulators, _settings.ScanEmulators),

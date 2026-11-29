@@ -60,7 +60,7 @@ internal sealed partial class GamesPage : DynamicListPage
         Icon = _fallbackIcon;
         Title = "Exoplanetes";
         Name = "Open";
-        PlaceholderText = "Search games, acronyms, or filters (bg3, steam:, emu:, dolphin:, playing:, completed:, pinned:)...";
+        PlaceholderText = "Search games, acronyms, or filters (bg3, steam:, emu:, playing:, pinned:, near:, perfect:)...";
         ShowDetails = _settings.ShowDetailsPane;
 
         _settings.Changed += (_, _) =>
@@ -432,6 +432,14 @@ internal sealed partial class GamesPage : DynamicListPage
                 Section = "Manage",
                 Tags = [new Tag("Random")],
             },
+            new ListItem(new AchievementHuntPage(_settings, ReloadFromCache))
+            {
+                Title = "Close to 100%...",
+                Subtitle = "Unfinished games with achievements, sorted by completion (or type near:, ach:, perfect: in search)",
+                Icon = new IconInfo("\uE734"),
+                Section = "Manage",
+                Tags = [new Tag("Achievements")],
+            },
             new ListItem(new PlayHistoryPage(_settings, ReloadFromCache))
             {
                 Title = "Play History & Completed Games...",
@@ -471,6 +479,18 @@ internal sealed partial class GamesPage : DynamicListPage
                 Icon = new IconInfo(_settings.LaunchDirectly ? "" : ""),
                 Section = "Manage",
                 Tags = [new Tag(_settings.LaunchDirectly ? "ON" : "OFF")],
+            },
+            new ListItem(new ToggleAutoBackupOnExitCommand(_settings))
+            {
+                Title = _settings.AutoBackupOnExit
+                    ? "Auto-Backup Saves When a Game Closes: ON"
+                    : "Auto-Backup Saves When a Game Closes: OFF",
+                Subtitle = _settings.AutoBackupOnExit
+                    ? "Backs up the save folder (or Ludusavi) after each tracked session of 2+ minutes (Enter to turn OFF)"
+                    : "Press Enter to back up saves automatically after each tracked play session",
+                Icon = new IconInfo("\uE74E"),
+                Section = "Manage",
+                Tags = [new Tag(_settings.AutoBackupOnExit ? "ON" : "OFF")],
             },
             new ListItem(new BulkManageGamesPage(ReloadFromCache))
             {
@@ -519,7 +539,7 @@ internal sealed partial class GamesPage : DynamicListPage
 
         if (_settings.EnableIgdbArtwork)
         {
-            items.Insert(4, new ListItem(new FetchMissingIgdbArtworkCommand(_settings, ReloadFromCache))
+            items.Insert(5, new ListItem(new FetchMissingIgdbArtworkCommand(_settings, ReloadFromCache))
             {
                 Title = "Fetch Missing Artwork (IGDB)",
                 Subtitle = "Download covers, hero banners & screenshots for cached games missing local art",

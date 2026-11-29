@@ -63,23 +63,65 @@ internal sealed class SearchableGameMetadata
 /// <summary>
 /// Lightweight span-based fuzzy and acronym matcher with store, emulator, pin, and completion-status prefixes
 /// (steam:, epic:, gog:, xbox:, quiver:, emu:, retroarch:, dolphin:, pcsx2:, rpcs3:, ppsspp:, ryujinx:, azahar:, mgba:,
-/// local:, manual:, pinned:, playing:, completed:, backlog:, onhold:, dropped:, status:).
+/// local:, manual:, pinned:, playing:, completed:, backlog:, onhold:, dropped:, status:)
+/// and achievement-progress prefixes (ach:, near:, perfect: / 100%:).
 /// </summary>
 internal static class FuzzySearch
 {
+    internal enum AchievementFilter
+    {
+        None = 0,
+
+        /// <summary>ach: — has achievements and not all unlocked yet.</summary>
+        Incomplete,
+
+        /// <summary>near: — 75% or more unlocked, but not 100%.</summary>
+        Near,
+
+        /// <summary>perfect: / 100%: — every achievement unlocked.</summary>
+        Perfect,
+    }
+
+    internal const double NearCompletionThreshold = 0.75;
+
     internal readonly record struct ParsedQuery(
         StoreKind? StoreFilter,
         bool EmulatorsOnly,
         GameCompletionStatus? StatusFilter,
         bool PinnedOnly,
-        string[] Terms);
+        string[] Terms,
+        AchievementFilter Achievements = AchievementFilter.None);
 
     public static bool HasActiveFilters(in ParsedQuery query) =>
         query.StoreFilter.HasValue
         || query.EmulatorsOnly
         || query.StatusFilter.HasValue
         || query.PinnedOnly
+        || query.Achievements != AchievementFilter.None
         || query.Terms.Length > 0;
+
+    public static bool MatchesAchievementFilter(GameEntry game, AchievementFilter filter)
+    {
+        if (filter == AchievementFilter.None)
+        {
+            return true;
+        }
+
+        if (game.AchievementsTotal <= 0)
+        {
+            return false;
+        }
+
+        bool complete = game.AchievementsUnlocked >= game.AchievementsTotal;
+        return filter switch
+        {
+            AchievementFilter.Incomplete => !complete,
+            AchievementFilter.Near => !complete
+                && (double)game.AchievementsUnlocked / game.AchievementsTotal >= NearCompletionThreshold,
+            AchievementFilter.Perfect => complete,
+            _ => true,
+        };
+    }
 
     public static ParsedQuery ParseQuery(string? rawQuery)
     {
@@ -92,6 +134,7 @@ internal static class FuzzySearch
         bool emulatorsOnly = false;
         GameCompletionStatus? statusFilter = null;
         bool pinnedOnly = false;
+        var achievementFilter = AchievementFilter.None;
         var terms = new List<string>(4);
 
         foreach (var rawToken in rawQuery.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -199,6 +242,24 @@ internal static class FuzzySearch
                 AddIfNotEmpty(terms, rest);
                 continue;
             }
+            if (TryConsumePrefix(token, "ach:", out rest) || TryConsumePrefix(token, "hunt:", out rest))
+            {
+                achievementFilter = AchievementFilter.Incomplete;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "near:", out rest))
+            {
+                achievementFilter = AchievementFilter.Near;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "perfect:", out rest) || TryConsumePrefix(token, "100%:", out rest))
+            {
+                achievementFilter = AchievementFilter.Perfect;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
             if (TryConsumePrefix(token, "playing:", out rest))
             {
                 statusFilter = GameCompletionStatus.Playing;
@@ -242,7 +303,7 @@ internal static class FuzzySearch
             terms.Add(token);
         }
 
-        return new ParsedQuery(storeFilter, emulatorsOnly, statusFilter, pinnedOnly, [.. terms]);
+        return new ParsedQuery(storeFilter, emulatorsOnly, statusFilter, pinnedOnly, [.. terms], achievementFilter);
     }
 
     public static int Score(
@@ -267,6 +328,11 @@ internal static class FuzzySearch
         }
 
         if (query.PinnedOnly && !game.IsPinned)
+        {
+            return 0;
+        }
+
+        if (!MatchesAchievementFilter(game, query.Achievements))
         {
             return 0;
         }
