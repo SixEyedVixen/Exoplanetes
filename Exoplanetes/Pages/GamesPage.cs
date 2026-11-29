@@ -27,7 +27,7 @@ internal sealed partial class GamesPage : DynamicListPage
         Icon = _fallbackIcon;
         Title = "Exoplanetes";
         Name = "Open";
-        PlaceholderText = "Search games, acronyms, or filters (bg3, steam:, quiver:, playing:, completed:, pinned:)...";
+        PlaceholderText = "Search games, acronyms, or filters (bg3, steam:, emu:, dolphin:, playing:, completed:, pinned:)...";
         ShowDetails = _settings.ShowDetailsPane;
 
         _settings.Changed += (_, _) =>
@@ -40,7 +40,7 @@ internal sealed partial class GamesPage : DynamicListPage
         EmptyContent = new CommandItem(new ScanLibraryCommand(ScanLibrary))
         {
             Title = "No cached games — Scan Library Now",
-            Subtitle = "Exoplanetes only scans drives when you ask. Press Enter (or Ctrl+R) to scan Steam, Epic, GOG, Xbox, Quiver & local folders.",
+            Subtitle = "Exoplanetes only scans drives when you ask. Press Enter (or Ctrl+R) to scan Steam, Epic, GOG, Xbox, Quiver, Emulators & local folders.",
             Icon = new IconInfo("\uE72C"),
             MoreCommands = [
                 new CommandContextItem(new MultiAddGamesCommand(ReloadFromCache))
@@ -48,6 +48,7 @@ internal sealed partial class GamesPage : DynamicListPage
                     RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, true, false, (int)VirtualKey.A),
                 },
                 new CommandContextItem(new ManageFoldersPage(_settings, ReloadFromCache, ScanLibrary)),
+                new CommandContextItem(new ConfigureIntegrationsPage(_settings, ReloadFromCache, ScanLibrary)),
                 new CommandContextItem(new PlayHistoryPage(_settings, ReloadFromCache))
                 {
                     RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.L),
@@ -62,7 +63,7 @@ internal sealed partial class GamesPage : DynamicListPage
     /// </summary>
     public void ReloadFromCache()
     {
-        var cached = GameScanner.LoadCached();
+        var cached = GameScanner.LoadCached(_settings);
         var built = BuildIndexedItems(cached);
         var utilities = BuildUtilityItems(built.Length);
 
@@ -113,7 +114,7 @@ internal sealed partial class GamesPage : DynamicListPage
             if (!_hasLoaded)
             {
                 // Startup strictly loads from cache with zero automatic disk/registry scanning.
-                var cached = GameScanner.LoadCached();
+                var cached = GameScanner.LoadCached(_settings);
                 _indexedGames = BuildIndexedItems(cached);
                 _utilityItems = BuildUtilityItems(_indexedGames.Length);
                 _hasLoaded = true;
@@ -124,10 +125,7 @@ internal sealed partial class GamesPage : DynamicListPage
         }
 
         var parsedQuery = FuzzySearch.ParseQuery(_currentSearch);
-        var hasQuery = parsedQuery.StoreFilter.HasValue
-            || parsedQuery.StatusFilter.HasValue
-            || parsedQuery.PinnedOnly
-            || parsedQuery.Terms.Length > 0;
+        var hasQuery = FuzzySearch.HasActiveFilters(in parsedQuery);
 
         if (!hasQuery)
         {
@@ -363,8 +361,8 @@ internal sealed partial class GamesPage : DynamicListPage
                 "{0} manually added game(s) — pick more executables or shortcuts (Ctrl+Shift+A)",
                 manualCount);
 
-        return
-        [
+        var items = new List<IListItem>(10)
+        {
             new ListItem(new ScanLibraryCommand(ScanLibrary))
             {
                 Title = "Scan / Refresh Game Library",
@@ -373,6 +371,14 @@ internal sealed partial class GamesPage : DynamicListPage
                 Section = "Manage",
                 Tags = [new Tag("Manual Scan")],
             },
+            new ListItem(new BacklogRoulettePage(_settings, ReloadFromCache))
+            {
+                Title = "Pick Random Backlog Game",
+                Subtitle = "Roll a random game from your Backlog or unplayed library (zero idle RAM)",
+                Icon = new IconInfo("\uE8B1"),
+                Section = "Manage",
+                Tags = [new Tag("Random")],
+            },
             new ListItem(new PlayHistoryPage(_settings, ReloadFromCache))
             {
                 Title = "Play History & Completed Games...",
@@ -380,6 +386,14 @@ internal sealed partial class GamesPage : DynamicListPage
                 Icon = new IconInfo("\uE81C"),
                 Section = "Manage",
                 Tags = [new Tag("History")],
+            },
+            new ListItem(new ConfigureIntegrationsPage(_settings, ReloadFromCache, ScanLibrary))
+            {
+                Title = "Configure Emulators, Achievements & IGDB Artwork...",
+                Subtitle = BuildIntegrationsSummary(),
+                Icon = new IconInfo("\uE7FC"),
+                Section = "Manage",
+                Tags = [new Tag("Integrations")],
             },
             new ListItem(new BulkManageGamesPage(ReloadFromCache))
             {
@@ -424,7 +438,30 @@ internal sealed partial class GamesPage : DynamicListPage
                     new CommandContextItem(new BackupAllSavesCommand(_settings)),
                 ],
             },
-        ];
+        };
+
+        if (_settings.EnableIgdbArtwork)
+        {
+            items.Insert(4, new ListItem(new FetchMissingIgdbArtworkCommand(_settings, ReloadFromCache))
+            {
+                Title = "Fetch Missing Artwork (IGDB)",
+                Subtitle = "Download covers, hero banners & screenshots for cached games missing local art",
+                Icon = new IconInfo("\uE896"),
+                Section = "Manage",
+                Tags = [new Tag("IGDB")],
+            });
+        }
+
+        return [.. items];
+    }
+
+    private string BuildIntegrationsSummary()
+    {
+        var emu = _settings.ScanEmulators ? "Emulators ON" : "Emulators OFF";
+        var ach = _settings.EnableAchievements ? "Local Achievements ON" : "Local Achievements OFF";
+        var ra = _settings.EnableRetroAchievements ? "RetroAchievements ON (Emulators Only)" : "RetroAchievements OFF";
+        var igdb = _settings.EnableIgdbArtwork ? "IGDB Art ON" : "IGDB Art OFF";
+        return string.Join("  •  ", emu, ach, ra, igdb);
     }
 
     private static string BuildScanSummary(int visibleGameCount)
@@ -432,7 +469,7 @@ internal sealed partial class GamesPage : DynamicListPage
         var lastScanned = LibraryCacheStore.GetLastScannedUnix();
         if (lastScanned is null or <= 0)
         {
-            return "Never scanned — press Enter or Ctrl+R to scan Steam, Epic, GOG, Xbox, Quiver & local folders";
+            return "Never scanned — press Enter or Ctrl+R to scan Steam, Epic, GOG, Xbox, Quiver, Emulators & local folders";
         }
 
         var dt = DateTimeOffset.FromUnixTimeSeconds(lastScanned.Value).ToLocalTime();
@@ -489,7 +526,7 @@ internal sealed partial class GamesPage : DynamicListPage
 
     private ListItem BuildGameListItem(GameEntry game, IconInfo icon)
     {
-        var subtitleParts = new List<string>(5) { game.StoreLabel };
+        var subtitleParts = new List<string>(6) { game.StoreLabel };
 
         var statusLabel = game.Status.ToDisplayLabel();
         if (!string.IsNullOrEmpty(statusLabel))
@@ -502,6 +539,16 @@ internal sealed partial class GamesPage : DynamicListPage
             subtitleParts.Add(PlayHistoryPage.FormatDurationMinutes(game.PlaytimeMinutes.Value));
         }
 
+        if (game.AchievementsTotal is > 0)
+        {
+            var unlocked = game.AchievementsUnlocked ?? 0;
+            subtitleParts.Add(string.Format(
+                CultureInfo.InvariantCulture,
+                "★ {0}/{1}",
+                unlocked,
+                game.AchievementsTotal.Value));
+        }
+
         if (game.RunAsAdmin)
         {
             subtitleParts.Add("Admin");
@@ -512,7 +559,7 @@ internal sealed partial class GamesPage : DynamicListPage
             subtitleParts.Add(game.InstallDir);
         }
 
-        var tags = new List<Tag>(4);
+        var tags = new List<Tag>(5);
         if (game.IsPinned)
         {
             tags.Add(new Tag("Pinned"));
@@ -522,6 +569,18 @@ internal sealed partial class GamesPage : DynamicListPage
             tags.Add(new Tag(statusLabel));
         }
         tags.Add(new Tag(game.StoreLabel));
+        if (game.AchievementsTotal is > 0)
+        {
+            tags.Add(new Tag(string.Format(
+                CultureInfo.InvariantCulture,
+                "{0}/{1}",
+                game.AchievementsUnlocked ?? 0,
+                game.AchievementsTotal.Value)));
+        }
+        if (!string.IsNullOrWhiteSpace(game.GameNote))
+        {
+            tags.Add(new Tag("Note"));
+        }
         if (!string.IsNullOrWhiteSpace(game.LaunchArguments))
         {
             tags.Add(new Tag("Args"));
@@ -529,7 +588,7 @@ internal sealed partial class GamesPage : DynamicListPage
 
         var details = _settings.ShowDetailsPane ? BuildDetails(game, icon) : null;
 
-        var moreCommands = new List<IContextItem>(14)
+        var moreCommands = new List<IContextItem>(20)
         {
             new CommandContextItem(new TogglePinGameCommand(game, OnGamePinToggled))
             {
@@ -543,10 +602,27 @@ internal sealed partial class GamesPage : DynamicListPage
             {
                 RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.E),
             },
+            new CommandContextItem(new AchievementsPage(game, _settings, ReloadFromCache))
+            {
+                RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, true, false, (int)VirtualKey.T),
+            },
+            new CommandContextItem(new ArtworkGalleryPage(game, _settings, ReloadFromCache))
+            {
+                RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, true, false, (int)VirtualKey.I),
+            },
             new CommandContextItem(new BackupSaveCommand(game, _settings))
             {
                 RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, true, false, (int)VirtualKey.B),
             },
+            new CommandContextItem(new RestoreSavePage(game, _settings, ReloadFromCache))
+            {
+                RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, true, false, (int)VirtualKey.R),
+            },
+            new CommandContextItem(new OpenScreenshotsFolderCommand(game))
+            {
+                RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.G),
+            },
+            new CommandContextItem(new OpenPcGamingWikiCommand(game)),
             new CommandContextItem(new HideGameCommand(game, OnGameHiddenInMemory))
             {
                 RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.H),
@@ -575,6 +651,7 @@ internal sealed partial class GamesPage : DynamicListPage
         }
 
         moreCommands.Add(new CommandContextItem(new ManageFoldersPage(_settings, ReloadFromCache, ScanLibrary)));
+        moreCommands.Add(new CommandContextItem(new ConfigureIntegrationsPage(_settings, ReloadFromCache, ScanLibrary)));
         moreCommands.Add(new CommandContextItem(new ManageOverridesPage(_settings, ReloadFromCache)));
         moreCommands.Add(new CommandContextItem(new ScanLibraryCommand(ScanLibrary))
         {
@@ -597,7 +674,7 @@ internal sealed partial class GamesPage : DynamicListPage
     private static Details BuildDetails(GameEntry game, IconInfo fallbackIcon)
     {
         var body = new StringBuilder();
-        body.Append("**Store:** ").AppendLine(game.StoreLabel);
+        body.Append("**Store / Platform:** ").AppendLine(game.StoreLabel);
 
         var statusLabel = game.Status.ToDisplayLabel();
         if (!string.IsNullOrEmpty(statusLabel))
@@ -612,10 +689,48 @@ internal sealed partial class GamesPage : DynamicListPage
             body.AppendLine();
         }
 
+        if (game.AchievementsTotal is > 0)
+        {
+            var unlocked = game.AchievementsUnlocked ?? 0;
+            var pct = (unlocked * 100.0) / game.AchievementsTotal.Value;
+            body.AppendLine();
+            body.Append("**Achievements:** ")
+                .Append(unlocked.ToString(CultureInfo.InvariantCulture))
+                .Append(" / ")
+                .Append(game.AchievementsTotal.Value.ToString(CultureInfo.InvariantCulture))
+                .Append(" (")
+                .Append(pct.ToString("0", CultureInfo.InvariantCulture))
+                .Append("%)");
+            if (!string.IsNullOrWhiteSpace(game.AchievementsSource))
+            {
+                body.Append(" — ").Append(game.AchievementsSource);
+            }
+            body.AppendLine();
+        }
+
+        if (!string.IsNullOrWhiteSpace(game.GameNote))
+        {
+            body.AppendLine();
+            body.AppendLine("**Notes:**");
+            body.AppendLine(game.GameNote);
+        }
+
+        if (!string.IsNullOrWhiteSpace(game.RomPath))
+        {
+            body.AppendLine();
+            body.Append("**ROM:** `").Append(Path.GetFileName(game.RomPath)).AppendLine("`");
+        }
+
+        if (!string.IsNullOrWhiteSpace(game.EmulatorCorePath))
+        {
+            body.AppendLine();
+            body.Append("**Core:** `").Append(Path.GetFileName(game.EmulatorCorePath)).AppendLine("`");
+        }
+
         if (!string.IsNullOrWhiteSpace(game.InstallDir))
         {
             body.AppendLine();
-            body.Append("**Install folder:** `").Append(game.InstallDir).AppendLine("`");
+            body.Append("**Folder:** `").Append(game.InstallDir).AppendLine("`");
         }
 
         if (!string.IsNullOrWhiteSpace(game.LaunchArguments))
@@ -657,6 +772,12 @@ internal sealed partial class GamesPage : DynamicListPage
         {
             body.AppendLine();
             body.Append("**Save folder:** `").Append(game.SaveFolderPath).AppendLine("`");
+        }
+
+        if (!string.IsNullOrWhiteSpace(game.ScreenshotFolderPath))
+        {
+            body.AppendLine();
+            body.Append("**Screenshots folder:** `").Append(game.ScreenshotFolderPath).AppendLine("`");
         }
 
         IconInfo? hero = null;
@@ -815,5 +936,53 @@ internal sealed partial class HideGameCommand : InvokableCommand
             "Hid \"{0}\" from Exoplanetes. Restore anytime via Manage Hidden & Customized Games.",
             _game.Title)).Show();
         return CommandResult.KeepOpen();
+    }
+}
+
+internal sealed partial class OpenScreenshotsFolderCommand : InvokableCommand
+{
+    private readonly GameEntry _game;
+
+    public override string Name => "Open Screenshots Folder";
+    public override IconInfo Icon => new("\uE722");
+
+    public OpenScreenshotsFolderCommand(GameEntry game)
+    {
+        _game = game;
+    }
+
+    public override CommandResult Invoke()
+    {
+        var (ok, message) = GameUtilitiesService.OpenScreenshotsFolder(_game);
+        if (!ok)
+        {
+            new ToastStatusMessage(message).Show();
+            return CommandResult.KeepOpen();
+        }
+        return CommandResult.Dismiss();
+    }
+}
+
+internal sealed partial class OpenPcGamingWikiCommand : InvokableCommand
+{
+    private readonly GameEntry _game;
+
+    public override string Name => "Open on PCGamingWiki";
+    public override IconInfo Icon => new("\uE774");
+
+    public OpenPcGamingWikiCommand(GameEntry game)
+    {
+        _game = game;
+    }
+
+    public override CommandResult Invoke()
+    {
+        var (ok, error) = GameUtilitiesService.OpenPcGamingWiki(_game);
+        if (!ok)
+        {
+            new ToastStatusMessage($"Could not open PCGamingWiki: {error}").Show();
+            return CommandResult.KeepOpen();
+        }
+        return CommandResult.Dismiss();
     }
 }

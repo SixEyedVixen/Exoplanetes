@@ -1,6 +1,6 @@
 # Exoplanetes
 
-A fast, lightweight, keyboard-first game launcher extension for **Microsoft PowerToys Command Palette** (`Win + Alt + Space`). Search and launch **Steam**, **Epic Games**, **GOG Galaxy**, **Xbox / PC Game Pass**, **Quiver / RecompLauncher**, **custom local folders**, and **manually added game files** from one unified list—with sub-millisecond typing latency, zero automatic drive scanning, and under 25 MB idle memory.
+A fast, lightweight, keyboard-first game launcher extension for **Microsoft PowerToys Command Palette** (`Win + Alt + Space`). Search and launch **Steam**, **Epic Games**, **GOG Galaxy**, **Xbox / PC Game Pass**, **Quiver / RecompLauncher**, **8 Console & Handheld Emulators (direct ROM launch)**, **custom local folders**, and **manually added game files** from one unified list—with sub-millisecond typing latency, zero automatic drive scanning, and under 25 MB idle memory.
 
 ## Features
 
@@ -13,39 +13,49 @@ A fast, lightweight, keyboard-first game launcher extension for **Microsoft Powe
   - **GOG Galaxy:** Discovers installed titles directly from the local Windows Registry with zero disk crawling.
   - **Xbox / PC Game Pass:** Discovers installed titles via drive `.GamingRoot` markers, streaming `MicrosoftGame.config` XML, and local `AppModel` registry keys (`shell:AppsFolder`).
   - **Quiver / RecompLauncher:** Auto-detects native PC ports and static recompilations from `%APPDATA%\com.quiverlauncher.app`, legacy RecompLauncher paths, or a custom folder.
+  - **Console & Handheld Emulators (Direct ROM Boot):** Auto-discovers games and launches straight into ROMs for **RetroArch** (`.lpl` playlists + Libretro thumbnails), **Dolphin** (`Dolphin.ini`), **PCSX2** (`PCSX2.ini`), **RPCS3** (`games.yml`, `dev_hdd0\game`, `PARAM.SFO`, `ICON0`/`PIC1`), **PPSSPP** (`ppsspp.ini`), **Ryujinx** (`Config.json`), **Azahar / Citra** (`qt-config.ini`), and **mGBA** (`qt.ini`), plus optional custom `Emulator | ExePath | RomFolder | CorePath` mappings.
   - **Local Game Folders & Manual Files:** Scan custom folders (`1`–`3` levels deep) with cached PE title metadata, or **Multi-Add Game Files** (`Ctrl + Shift + A`) using a single native Windows multi-select file dialog (`.exe`, `.lnk`, `.url`, `.bat`, `.cmd`).
-- **Playtime Tracking & Unified Last Played (`0%` Idle CPU):**
-  - Combines Steam's `localconfig.vdf` playtime with a launch-triggered session timer (`Process.WaitForExitAsync()` plus a bounded 30-second `InstallDir` attach window for protocol launchers/bootstrappers).
-  - Supports optional per-game prior playtime offsets inside **Edit / Configure Game** (`Ctrl + E`).
-- **Play History & Completion Tracking (`Ctrl + L`):**
-  - Cycle completion status (`Playing → Completed → Backlog → None`) with `Ctrl + D` or choose `On Hold` / `Dropped` in `Edit Game`.
-  - Dedicated **Play History & Completed Games** page grouped into *Currently Playing*, *Completed* (with completion date), *Backlog & On Hold*, *Recent Sessions* (capped 250-session log), *Recently Played*, and *Dropped*.
-- **On-Demand Hybrid Save Backups (`Ctrl + Shift + B`):**
-  - **Built-in ZIP Backup:** Set a game's Save Folder in **Edit Game** (`Ctrl + Shift + S`) to archive saves into timestamped `.zip` files (retaining the latest 5 backups per game) with zero external dependencies.
-  - **Optional Ludusavi CLI Integration:** If no custom save folder is set, invokes `ludusavi.exe` out-of-process for automatic save discovery across 20,000+ titles (`0 MB` idle RAM).
+- **Unified Achievements (`Ctrl + Shift + T`, 0 MB Idle RAM):**
+  - **Local Steam & Steam Emulators:** Offline support for Steam `appcache\stats` Binary VDF files, **Goldberg SteamEmu**, **GSE Fork**, **Nemirtingas**, **RUNE / CODEX / EMPRESS**, and **Achievement Watcher / AW Next** data. Full achievement lists load lazily per game on demand.
+  - **RetroAchievements (Emulators Only):** Strictly turns on **only** for emulated console/handheld games when toggled ON with your RetroAchievements username & Web API key—never activates for PC store games. Uses bounded (`<= 64 MB`) ROM MD5 hashing with title matching and optional per-game RetroAchievements Game ID overrides.
+- **Toggleable Local + IGDB Artwork & Multi-Art Gallery (`Ctrl + Shift + I`):**
+  - Discovers local Steam `librarycache` covers/heroes/logos, RPCS3 `ICON0`/`PIC1`, RetroArch thumbnails, local folder covers/banners, and recent local screenshots.
+  - **Toggleable IGDB API v4 Enrichment (OFF by default):** When turned ON with a free Twitch Client ID & Secret, downloads covers, hero banners, artworks, and screenshots on demand into `%APPDATA%\Exoplanetes\art_cache\` with zero images held in RAM. Preview and assign any image as Hero Banner or Game Icon inside **Artwork Gallery & IGDB...**.
+- **On-Demand Hybrid Save Backups & Safe In-App Restore (`Ctrl + Shift + B` / `Ctrl + Shift + R`):**
+  - **Built-in ZIP Backup & Rollback Restore:** Set a game's Save Folder in **Edit Game** (`Ctrl + Shift + S`) to archive saves into timestamped `.zip` files (retaining the latest 5 backups per game). Restoring any snapshot via **Restore Save Backup...** (`Ctrl + Shift + R`) automatically creates a `pre_restore_<timestamp>.zip` safety snapshot before extracting with Zip Slip path-traversal protection.
+  - **Optional Ludusavi CLI Integration:** Automatically backs up and restores saves across 20,000+ titles out-of-process (`0 MB` idle RAM).
+- **Playtime Tracking, Play History & Random Backlog Picker (`Ctrl + L`):**
+  - Combines Steam's `localconfig.vdf` playtime with a launch-triggered session timer (`Process.WaitForExitAsync()` plus a bounded 30-second `InstallDir` attach window), including emulator sessions and optional per-game prior playtime offsets.
+  - Cycle completion status (`Playing → Completed → Backlog → None`) with `Ctrl + D`, view grouped history in **Play History & Completed Games**, or roll a random pick from your Backlog / unplayed library via **Pick Random Backlog Game**.
+- **Lightweight Quality-of-Life Tools:**
+  - **Per-Game Notes:** Store mod load orders, controller bindings, cheats, or reminders in **Edit Game** (`Ctrl + E`) and view them right in the Details preview pane.
+  - **Open Screenshots Folder (`Ctrl + G`):** Auto-resolves custom overrides, Steam `userdata\...\760\remote\<appId>\screenshots`, emulator screenshot folders, local `screenshots` subfolders, or Windows Captures.
+  - **Open on PCGamingWiki:** Jumps straight to the game's PCGamingWiki entry by Steam AppID (or title search).
 - **Store-Grouped Multi-Select Hide & Restore (`Ctrl + Shift + H`):**
-  - Searchable multi-select view grouped by store (`Manual`, `Local`, `Quiver`, `Steam`, `Epic Games`, `GOG`, `Xbox`) with `Enter` toggling `[✓]`, **Select All Matching** (`Ctrl + A`), **Select All in Store**, **Select All in Folder**, **Invert Selection** (`Ctrl + I`), one-click **Checkbox Multi-Select** card, permanent bulk removal for manual games, and searchable **Bulk Restore / Reset Overrides**.
+  - Searchable multi-select view grouped by store/emulator with `Enter` toggling `[✓]`, **Select All Matching** (`Ctrl + A`), **Select All in Store**, **Select All in Folder**, **Invert Selection** (`Ctrl + I`), one-click **Checkbox Multi-Select** card, permanent bulk removal for manual games, and searchable **Bulk Restore / Reset Overrides**.
 - **Pinned Favorites & Fuzzy Acronym Search:**
   - Pin favorites to the top (`Ctrl + P`).
-  - Match titles by prefix, words, acronyms (`bg3`, `cp77`, `cs2`, `gtav`), fuzzy subsequences, or quick filter prefixes (`steam:`, `epic:`, `gog:`, `xbox:`, `quiver:`, `recomp:`, `local:`, `manual:`, `pinned:`, `playing:`, `completed:`, `backlog:`, `onhold:`, `dropped:`).
-- **Per-Game Launch Arguments & Elevation (`Ctrl + E`):**
-  - Customize display name, icon, command-line launch arguments (e.g. `-dx11 -novid`), **Run as Administrator (UAC)**, completion status, save folder, and prior playtime per game.
+  - Match titles by prefix, words, acronyms (`bg3`, `cp77`, `cs2`, `gtav`), fuzzy subsequences, or quick filter prefixes (`steam:`, `epic:`, `gog:`, `xbox:`, `quiver:`, `recomp:`, `emu:`, `rom:`, `retroarch:`, `dolphin:`, `pcsx2:`, `ps2:`, `rpcs3:`, `ps3:`, `ppsspp:`, `psp:`, `ryujinx:`, `switch:`, `azahar:`, `3ds:`, `mgba:`, `gba:`, `local:`, `manual:`, `pinned:`, `playing:`, `completed:`, `backlog:`, `onhold:`, `dropped:`).
 
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Enter` | Launch selected game |
+| `Enter` | Launch selected game (or boot ROM directly in its emulator) |
 | `Ctrl + R` | Scan / Refresh game library (manual-only disk & registry scan) |
 | `Ctrl + L` | Open Play History & Completed Games |
 | `Ctrl + D` | Cycle completion status (`Playing` → `Completed` → `Backlog` → `None`) |
+| `Ctrl + Shift + T` | View Achievements (Steam / SteamEmu / AW, or RetroAchievements for emulators) |
+| `Ctrl + Shift + I` | Open Artwork Gallery & IGDB Artwork |
 | `Ctrl + Shift + B` | Backup save game (built-in ZIP or Ludusavi CLI) |
+| `Ctrl + Shift + R` | Restore save backup (with automatic pre-restore safety snapshot) |
+| `Ctrl + G` | Open Screenshots Folder |
 | `Ctrl + P` | Pin / Unpin favorite |
-| `Ctrl + E` | Edit game (title, status, save folder, playtime, icon, launch args, Admin, pin, hide) |
+| `Ctrl + E` | Edit game (title, notes, status, save/screenshot folders, art, playtime, args, IDs, Admin, pin, hide) |
 | `Ctrl + H` | Hide single game |
 | `Ctrl + Shift + H` | Open store-grouped Bulk Hide / Remove multi-select |
 | `Ctrl + Shift + A` | Multi-Add game executables & shortcuts |
-| `Ctrl + O` | Open install folder |
+| `Ctrl + O` | Open install / ROM folder |
 
 ## Requirements
 

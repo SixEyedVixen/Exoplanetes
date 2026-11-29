@@ -23,7 +23,7 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         Icon = new IconInfo("\uE890");
         Title = "Manage Hidden, Pinned & Customized Games";
         Name = "Manage Hidden & Customized Games";
-        PlaceholderText = "Search hidden, pinned, renamed, icon, args, admin, save, or playtime games...";
+        PlaceholderText = "Search hidden, pinned, renamed, icon, hero, note, args, admin, save, screenshots, or playtime...";
 
         EmptyContent = new CommandItem(new GoBackFromOverridesCommand())
         {
@@ -207,6 +207,14 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         {
             tags.Add(new Tag("Custom Icon"));
         }
+        if (!string.IsNullOrWhiteSpace(ov.CustomHeroPath))
+        {
+            tags.Add(new Tag("Hero Art"));
+        }
+        if (!string.IsNullOrWhiteSpace(ov.GameNote))
+        {
+            tags.Add(new Tag("Note"));
+        }
         if (!string.IsNullOrWhiteSpace(ov.LaunchArguments))
         {
             tags.Add(new Tag("Args"));
@@ -218,6 +226,10 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         if (!string.IsNullOrWhiteSpace(ov.SaveFolderPath))
         {
             tags.Add(new Tag("Save Backup"));
+        }
+        if (!string.IsNullOrWhiteSpace(ov.ScreenshotFolderPath))
+        {
+            tags.Add(new Tag("Screenshots"));
         }
         if (ov.ManualPlaytimeOffsetMinutes is > 0)
         {
@@ -238,6 +250,10 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         {
             subtitleParts.Add(string.Format(CultureInfo.InvariantCulture, "Original: {0}", entry.OriginalTitle));
         }
+        if (!string.IsNullOrWhiteSpace(ov.GameNote))
+        {
+            subtitleParts.Add("Has notes");
+        }
         if (!string.IsNullOrWhiteSpace(ov.LaunchArguments))
         {
             subtitleParts.Add(string.Format(CultureInfo.InvariantCulture, "Args: {0}", ov.LaunchArguments));
@@ -250,6 +266,10 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         {
             subtitleParts.Add("Save folder configured");
         }
+        if (!string.IsNullOrWhiteSpace(ov.ScreenshotFolderPath))
+        {
+            subtitleParts.Add("Screenshots folder configured");
+        }
         if (ov.ManualPlaytimeOffsetMinutes is > 0)
         {
             subtitleParts.Add(string.Format(
@@ -260,6 +280,22 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         if (!string.IsNullOrWhiteSpace(ov.CustomIconPath))
         {
             subtitleParts.Add(string.Format(CultureInfo.InvariantCulture, "Icon: {0}", Path.GetFileName(ov.CustomIconPath)));
+        }
+        if (!string.IsNullOrWhiteSpace(ov.CustomHeroPath))
+        {
+            subtitleParts.Add(string.Format(CultureInfo.InvariantCulture, "Hero: {0}", Path.GetFileName(ov.CustomHeroPath)));
+        }
+        if (!string.IsNullOrWhiteSpace(ov.EmulatorCorePath))
+        {
+            subtitleParts.Add(string.Format(CultureInfo.InvariantCulture, "Core: {0}", Path.GetFileName(ov.EmulatorCorePath)));
+        }
+        if (!string.IsNullOrWhiteSpace(ov.SteamAppIdOverride))
+        {
+            subtitleParts.Add(string.Format(CultureInfo.InvariantCulture, "Steam AppID: {0}", ov.SteamAppIdOverride));
+        }
+        if (ov.RetroAchievementsGameId is > 0)
+        {
+            subtitleParts.Add(string.Format(CultureInfo.InvariantCulture, "RA Game ID: {0}", ov.RetroAchievementsGameId.Value));
         }
         if (!string.IsNullOrEmpty(entry.LiveGame?.InstallDir))
         {
@@ -340,9 +376,13 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
                 || (entry.Override.Pinned && ("pinned".Contains(term, StringComparison.OrdinalIgnoreCase) || "favorite".Contains(term, StringComparison.OrdinalIgnoreCase)))
                 || (!string.IsNullOrWhiteSpace(entry.Override.CustomTitle) && "renamed".Contains(term, StringComparison.OrdinalIgnoreCase))
                 || (!string.IsNullOrWhiteSpace(entry.Override.CustomIconPath) && "icon".Contains(term, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(entry.Override.CustomHeroPath) && ("hero".Contains(term, StringComparison.OrdinalIgnoreCase) || "banner".Contains(term, StringComparison.OrdinalIgnoreCase)))
+                || (!string.IsNullOrWhiteSpace(entry.Override.GameNote) && ("note".Contains(term, StringComparison.OrdinalIgnoreCase) || entry.Override.GameNote.Contains(term, StringComparison.OrdinalIgnoreCase)))
                 || (!string.IsNullOrWhiteSpace(entry.Override.LaunchArguments) && "args".Contains(term, StringComparison.OrdinalIgnoreCase))
                 || (entry.Override.RunAsAdmin && "admin".Contains(term, StringComparison.OrdinalIgnoreCase))
                 || (!string.IsNullOrWhiteSpace(entry.Override.SaveFolderPath) && ("save".Contains(term, StringComparison.OrdinalIgnoreCase) || "backup".Contains(term, StringComparison.OrdinalIgnoreCase)))
+                || (!string.IsNullOrWhiteSpace(entry.Override.ScreenshotFolderPath) && "screenshots".Contains(term, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(entry.Override.EmulatorCorePath) && "core".Contains(term, StringComparison.OrdinalIgnoreCase))
                 || (entry.Override.ManualPlaytimeOffsetMinutes is > 0 && "playtime".Contains(term, StringComparison.OrdinalIgnoreCase));
 
             if (!matched)
@@ -356,35 +396,27 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
 
     private static string InferStoreLabel(string historyKey)
     {
-        if (historyKey.StartsWith("steam:", StringComparison.OrdinalIgnoreCase))
+        var colonIndex = historyKey.IndexOf(':', StringComparison.Ordinal);
+        var prefix = colonIndex > 0 ? historyKey[..colonIndex] : string.Empty;
+        return prefix.ToLowerInvariant() switch
         {
-            return "Steam";
-        }
-        if (historyKey.StartsWith("epic:", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Epic Games";
-        }
-        if (historyKey.StartsWith("gog:", StringComparison.OrdinalIgnoreCase))
-        {
-            return "GOG";
-        }
-        if (historyKey.StartsWith("xbox:", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Xbox";
-        }
-        if (historyKey.StartsWith("quiver:", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Quiver";
-        }
-        if (historyKey.StartsWith("local:", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Local";
-        }
-        if (historyKey.StartsWith("manual:", StringComparison.OrdinalIgnoreCase))
-        {
-            return "Manual";
-        }
-        return "Game";
+            "steam" => "Steam",
+            "epic" => "Epic Games",
+            "gog" => "GOG",
+            "xbox" => "Xbox",
+            "quiver" => "Quiver",
+            "retroarch" => "RetroArch",
+            "dolphin" => "Dolphin",
+            "pcsx2" => "PCSX2",
+            "rpcs3" => "RPCS3",
+            "ppsspp" => "PPSSPP",
+            "ryujinx" => "Ryujinx",
+            "azahar" => "Azahar",
+            "mgba" => "mGBA",
+            "local" => "Local",
+            "manual" => "Manual",
+            _ => "Game",
+        };
     }
 
     private static GameEntry CreateFallbackGameEntry(string historyKey, string originalTitle)
@@ -402,6 +434,14 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
             "gog" => StoreKind.Gog,
             "xbox" => StoreKind.Xbox,
             "quiver" => StoreKind.Quiver,
+            "retroarch" => StoreKind.RetroArch,
+            "dolphin" => StoreKind.Dolphin,
+            "pcsx2" => StoreKind.Pcsx2,
+            "rpcs3" => StoreKind.Rpcs3,
+            "ppsspp" => StoreKind.Ppsspp,
+            "ryujinx" => StoreKind.Ryujinx,
+            "azahar" => StoreKind.Azahar,
+            "mgba" => StoreKind.Mgba,
             "manual" => StoreKind.Manual,
             _ => StoreKind.Local,
         };

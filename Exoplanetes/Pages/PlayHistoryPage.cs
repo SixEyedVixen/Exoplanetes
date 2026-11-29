@@ -47,7 +47,7 @@ internal sealed partial class PlayHistoryPage : DynamicListPage
 
     public override IListItem[] GetItems()
     {
-        var cachedGames = GameScanner.LoadCached();
+        var cachedGames = GameScanner.LoadCached(_settings);
         var cachedByKey = new Dictionary<string, GameEntry>(cachedGames.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var game in cachedGames)
         {
@@ -174,16 +174,31 @@ internal sealed partial class PlayHistoryPage : DynamicListPage
             items.Add(BuildGameHistoryItem(entry, "Dropped"));
         }
 
-        if (sessions.Count > 0 && string.IsNullOrEmpty(query))
+        if (string.IsNullOrEmpty(query))
         {
-            items.Add(new ListItem(new ClearPlaySessionsCommand(RefreshHistory))
+            if (cachedGames.Count > 0)
             {
-                Title = string.Format(CultureInfo.InvariantCulture, "Clear Session Log ({0} recorded)", sessions.Count),
-                Subtitle = "Clears the session timeline while preserving total playtime and completion statuses",
-                Icon = new IconInfo("\uE74D"),
-                Section = "Manage",
-                Tags = [new Tag("History")],
-            });
+                items.Add(new ListItem(new BacklogRoulettePage(_settings, RefreshHistory))
+                {
+                    Title = "Pick Random Backlog Game",
+                    Subtitle = "Roll a random pick from your Backlog or unplayed library",
+                    Icon = new IconInfo("\uE8B1"),
+                    Section = "Manage",
+                    Tags = [new Tag("Random")],
+                });
+            }
+
+            if (sessions.Count > 0)
+            {
+                items.Add(new ListItem(new ClearPlaySessionsCommand(RefreshHistory))
+                {
+                    Title = string.Format(CultureInfo.InvariantCulture, "Clear Session Log ({0} recorded)", sessions.Count),
+                    Subtitle = "Clears the session timeline while preserving total playtime and completion statuses",
+                    Icon = new IconInfo("\uE74D"),
+                    Section = "Manage",
+                    Tags = [new Tag("History")],
+                });
+            }
         }
 
         return [.. items];
@@ -436,6 +451,14 @@ internal sealed partial class PlayHistoryPage : DynamicListPage
             "gog" => StoreKind.Gog,
             "xbox" => StoreKind.Xbox,
             "quiver" => StoreKind.Quiver,
+            "retroarch" => StoreKind.RetroArch,
+            "dolphin" => StoreKind.Dolphin,
+            "pcsx2" => StoreKind.Pcsx2,
+            "rpcs3" => StoreKind.Rpcs3,
+            "ppsspp" => StoreKind.Ppsspp,
+            "ryujinx" => StoreKind.Ryujinx,
+            "azahar" => StoreKind.Azahar,
+            "mgba" => StoreKind.Mgba,
             "manual" => StoreKind.Manual,
             _ => StoreKind.Local,
         };

@@ -24,16 +24,18 @@ public sealed partial class ExoplanetesCommandsProvider : CommandProvider
             new CommandItem(_gamesPage)
             {
                 Title = "Exoplanetes",
-                Subtitle = "Search and launch Steam, Epic, GOG, Xbox, Quiver, and local games",
+                Subtitle = "Search and launch Steam, Epic, GOG, Xbox, Quiver, Emulator ROMs, and local games",
                 MoreCommands = [
                     new CommandContextItem(new ScanLibraryCommand(_gamesPage.ScanLibrary))
                     {
                         RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.R),
                     },
+                    new CommandContextItem(new BacklogRoulettePage(_settingsManager, _gamesPage.ReloadFromCache)),
                     new CommandContextItem(new PlayHistoryPage(_settingsManager, _gamesPage.ReloadFromCache))
                     {
                         RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.L),
                     },
+                    new CommandContextItem(new ConfigureIntegrationsPage(_settingsManager, _gamesPage.ReloadFromCache, _gamesPage.ScanLibrary)),
                     new CommandContextItem(new MultiAddGamesCommand(_gamesPage.ReloadFromCache))
                     {
                         RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, true, false, (int)VirtualKey.A),

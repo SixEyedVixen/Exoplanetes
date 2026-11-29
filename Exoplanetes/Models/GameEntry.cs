@@ -9,6 +9,27 @@ internal enum StoreKind
     Quiver,
     Local,
     Manual,
+    RetroArch,
+    Dolphin,
+    Pcsx2,
+    Rpcs3,
+    Ppsspp,
+    Ryujinx,
+    Azahar,
+    Mgba,
+}
+
+internal static class StoreKindExtensions
+{
+    public static bool IsEmulator(this StoreKind store) => store is
+        StoreKind.RetroArch or
+        StoreKind.Dolphin or
+        StoreKind.Pcsx2 or
+        StoreKind.Rpcs3 or
+        StoreKind.Ppsspp or
+        StoreKind.Ryujinx or
+        StoreKind.Azahar or
+        StoreKind.Mgba;
 }
 
 internal enum GameCompletionStatus
@@ -80,7 +101,16 @@ internal sealed record GameEntry(
     GameCompletionStatus Status = GameCompletionStatus.None,
     long? CompletedUnix = null,
     int LaunchCount = 0,
-    string? SaveFolderPath = null)
+    string? SaveFolderPath = null,
+    string? GameNote = null,
+    string? ScreenshotFolderPath = null,
+    string? EmulatorCorePath = null,
+    string? RomPath = null,
+    int AchievementsUnlocked = 0,
+    int AchievementsTotal = 0,
+    string? AchievementsSource = null,
+    int? RetroAchievementsGameId = null,
+    string? SteamAppIdOverride = null)
 {
     public string StoreLabel => Store switch
     {
@@ -91,6 +121,14 @@ internal sealed record GameEntry(
         StoreKind.Quiver => "Quiver",
         StoreKind.Local => "Local",
         StoreKind.Manual => "Manual",
+        StoreKind.RetroArch => "RetroArch",
+        StoreKind.Dolphin => "Dolphin",
+        StoreKind.Pcsx2 => "PCSX2",
+        StoreKind.Rpcs3 => "RPCS3",
+        StoreKind.Ppsspp => "PPSSPP",
+        StoreKind.Ryujinx => "Ryujinx",
+        StoreKind.Azahar => "Azahar",
+        StoreKind.Mgba => "mGBA",
         _ => "Game",
     };
 

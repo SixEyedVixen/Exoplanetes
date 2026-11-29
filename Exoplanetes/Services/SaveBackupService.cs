@@ -8,10 +8,18 @@ using Exoplanetes.Models;
 
 namespace Exoplanetes.Services;
 
+internal sealed record BackupSnapshotInfo(
+    string FilePath,
+    string FileName,
+    DateTimeOffset CreatedLocal,
+    long SizeBytes,
+    int EntryCount,
+    bool IsSafetyRollback);
+
 /// <summary>
-/// On-demand hybrid save backup service with 0 MB idle RAM:
-/// 1) Built-in .NET ZipArchive backup when a game has a configured SaveFolderPath.
-/// 2) Out-of-process Ludusavi CLI integration for automatic save discovery across 20,000+ titles.
+/// On-demand hybrid save backup &amp; safe restore service with 0 MB idle RAM:
+/// 1) Built-in .NET ZipArchive backup + pre-rollback Zip Slip-safe restore when a game has a SaveFolderPath.
+/// 2) Out-of-process Ludusavi CLI integration for automatic save discovery &amp; restore across 20,000+ titles.
 /// </summary>
 internal static class SaveBackupService
 {
@@ -30,6 +38,57 @@ internal static class SaveBackupService
             "Exoplanetes Backups");
     }
 
+    public static string ResolveGameBackupDirectory(string gameTitle, SettingsManager settings)
+    {
+        return Path.Combine(ResolveBackupRoot(settings), SanitizeFileName(gameTitle));
+    }
+
+    public static IReadOnlyList<BackupSnapshotInfo> ListGameBackups(GameEntry game, SettingsManager settings)
+    {
+        var gameBackupDir = ResolveGameBackupDirectory(game.Title, settings);
+        if (!Directory.Exists(gameBackupDir))
+        {
+            return [];
+        }
+
+        var list = new List<BackupSnapshotInfo>();
+        try
+        {
+            foreach (var zipPath in Directory.EnumerateFiles(gameBackupDir, "*.zip", SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    var fi = new FileInfo(zipPath);
+                    int entryCount = 0;
+                    using (var archive = ZipFile.OpenRead(zipPath))
+                    {
+                        entryCount = archive.Entries.Count;
+                    }
+
+                    var fileName = fi.Name;
+                    list.Add(new BackupSnapshotInfo(
+                        FilePath: zipPath,
+                        FileName: fileName,
+                        CreatedLocal: new DateTimeOffset(fi.LastWriteTimeUtc, TimeSpan.Zero).ToLocalTime(),
+                        SizeBytes: fi.Length,
+                        EntryCount: entryCount,
+                        IsSafetyRollback: fileName.StartsWith("pre_restore_", StringComparison.OrdinalIgnoreCase)));
+                }
+                catch
+                {
+                    // Skip unreadable/corrupt zip entries.
+                }
+            }
+        }
+        catch
+        {
+            return [];
+        }
+
+        list.Sort(static (a, b) => b.CreatedLocal.CompareTo(a.CreatedLocal));
+        return list;
+    }
+
     public static (bool Ok, string Message) BackupGame(GameEntry game, SettingsManager settings)
     {
         var backupRoot = ResolveBackupRoot(settings);
@@ -43,17 +102,120 @@ internal static class SaveBackupService
                 return (false, $"Configured save folder not found: {expandedSaveDir}");
             }
 
-            return BackupFolderToZip(game.Title, expandedSaveDir, backupRoot);
+            return BackupFolderToZip(game.Title, expandedSaveDir, backupRoot, prefixOverride: null);
         }
 
         // Tier 2: Out-of-process Ludusavi CLI automatic save discovery
         var ludusaviExe = ResolveLudusaviPath(settings.LudusaviPath);
         if (!string.IsNullOrEmpty(ludusaviExe))
         {
-            return BackupWithLudusavi(ludusaviExe, game.Title, backupRoot);
+            return RunLudusavi(ludusaviExe, "backup", game.Title, backupRoot);
         }
 
         return (false, "Set a Save Folder in Edit Game (Ctrl+E) or configure Ludusavi CLI in Settings to back up saves.");
+    }
+
+    public static (bool Ok, string Message) RestoreZipBackup(
+        GameEntry game,
+        string zipPath,
+        SettingsManager settings)
+    {
+        if (string.IsNullOrWhiteSpace(zipPath) || !File.Exists(zipPath))
+        {
+            return (false, "Selected backup archive no longer exists.");
+        }
+
+        if (string.IsNullOrWhiteSpace(game.SaveFolderPath))
+        {
+            return (false, "Set this game's Save Folder in Edit Game (Ctrl+E) before restoring a ZIP snapshot.");
+        }
+
+        try
+        {
+            var expandedSaveDir = Path.GetFullPath(
+                Environment.ExpandEnvironmentVariables(game.SaveFolderPath.Trim().Trim('"')));
+            var backupRoot = ResolveBackupRoot(settings);
+
+            // Safety first: snapshot current saves before overwriting so a restore is always reversible.
+            string? rollbackNote = null;
+            if (Directory.Exists(expandedSaveDir)
+                && Directory.EnumerateFiles(expandedSaveDir, "*", SearchOption.AllDirectories).Any())
+            {
+                var (snapOk, _) = BackupFolderToZip(
+                    game.Title,
+                    expandedSaveDir,
+                    backupRoot,
+                    prefixOverride: "pre_restore");
+                if (snapOk)
+                {
+                    rollbackNote = " (pre-restore safety snapshot created)";
+                }
+            }
+
+            Directory.CreateDirectory(expandedSaveDir);
+            var normalizedTargetRoot = expandedSaveDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+
+            int restoredFiles = 0;
+            using (var archive = ZipFile.OpenRead(zipPath))
+            {
+                foreach (var entry in archive.Entries)
+                {
+                    if (string.IsNullOrEmpty(entry.Name))
+                    {
+                        // Directory entry
+                        continue;
+                    }
+
+                    var relativePath = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                    var destinationPath = Path.GetFullPath(Path.Combine(expandedSaveDir, relativePath));
+
+                    // Strict Zip Slip traversal guard.
+                    if (!destinationPath.StartsWith(normalizedTargetRoot, StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    var destDir = Path.GetDirectoryName(destinationPath);
+                    if (!string.IsNullOrEmpty(destDir))
+                    {
+                        Directory.CreateDirectory(destDir);
+                    }
+
+                    entry.ExtractToFile(destinationPath, overwrite: true);
+                    restoredFiles++;
+                }
+            }
+
+            if (restoredFiles == 0)
+            {
+                return (false, "The selected ZIP archive contained no restorable files.");
+            }
+
+            return (true, string.Format(
+                CultureInfo.InvariantCulture,
+                "Restored {0} file(s) for \"{1}\" from {2}{3}.",
+                restoredFiles,
+                game.Title,
+                Path.GetFileName(zipPath),
+                rollbackNote ?? string.Empty));
+        }
+        catch (Exception ex)
+        {
+            return (false, $"ZIP restore failed: {ex.Message}");
+        }
+    }
+
+    public static (bool Ok, string Message) RestoreWithLudusavi(GameEntry game, SettingsManager settings)
+    {
+        var ludusaviExe = ResolveLudusaviPath(settings.LudusaviPath);
+        if (string.IsNullOrEmpty(ludusaviExe))
+        {
+            return (false, "Ludusavi CLI not found. Configure a per-game Save Folder for ZIP restore or install Ludusavi.");
+        }
+
+        var backupRoot = ResolveBackupRoot(settings);
+        return RunLudusavi(ludusaviExe, "restore", game.Title, backupRoot);
     }
 
     public static (bool Ok, string Message) BackupAllWithLudusavi(SettingsManager settings)
@@ -61,11 +223,11 @@ internal static class SaveBackupService
         var ludusaviExe = ResolveLudusaviPath(settings.LudusaviPath);
         if (string.IsNullOrEmpty(ludusaviExe))
         {
-            return (false, "Ludusavi CLI not found. Install Ludusavi or set its path in Configure Folders & Sources.");
+            return (false, "Ludusavi CLI not found. Install Ludusavi or set its path in Configure Sources.");
         }
 
         var backupRoot = ResolveBackupRoot(settings);
-        return BackupWithLudusavi(ludusaviExe, gameTitle: null, backupRoot);
+        return RunLudusavi(ludusaviExe, "backup", gameTitle: null, backupRoot);
     }
 
     public static void OpenBackupsFolder(SettingsManager settings)
@@ -86,7 +248,26 @@ internal static class SaveBackupService
         }
     }
 
-    private static (bool Ok, string Message) BackupFolderToZip(string gameTitle, string saveDir, string backupRoot)
+    public static string FormatBytes(long bytes)
+    {
+        if (bytes >= 1024 * 1024)
+        {
+            return string.Format(CultureInfo.InvariantCulture, "{0:0.1} MB", bytes / (1024.0 * 1024.0));
+        }
+
+        if (bytes >= 1024)
+        {
+            return string.Format(CultureInfo.InvariantCulture, "{0:0.0} KB", bytes / 1024.0);
+        }
+
+        return string.Format(CultureInfo.InvariantCulture, "{0} B", bytes);
+    }
+
+    private static (bool Ok, string Message) BackupFolderToZip(
+        string gameTitle,
+        string saveDir,
+        string backupRoot,
+        string? prefixOverride)
     {
         try
         {
@@ -95,7 +276,8 @@ internal static class SaveBackupService
             Directory.CreateDirectory(gameBackupDir);
 
             var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
-            var zipPath = Path.Combine(gameBackupDir, $"{safeName}_{stamp}.zip");
+            var filePrefix = string.IsNullOrWhiteSpace(prefixOverride) ? safeName : prefixOverride;
+            var zipPath = Path.Combine(gameBackupDir, $"{filePrefix}_{stamp}.zip");
             var tmpZipPath = zipPath + ".tmp";
 
             int fileCount = 0;
@@ -137,7 +319,7 @@ internal static class SaveBackupService
             }
 
             File.Move(tmpZipPath, zipPath, overwrite: true);
-            PruneOldZips(gameBackupDir, safeName, DefaultRetentionCount);
+            PruneOldZips(gameBackupDir, filePrefix, string.IsNullOrWhiteSpace(prefixOverride) ? DefaultRetentionCount : 3);
 
             return (true, string.Format(
                 CultureInfo.InvariantCulture,
@@ -180,7 +362,11 @@ internal static class SaveBackupService
         }
     }
 
-    private static (bool Ok, string Message) BackupWithLudusavi(string ludusaviExe, string? gameTitle, string backupRoot)
+    private static (bool Ok, string Message) RunLudusavi(
+        string ludusaviExe,
+        string action,
+        string? gameTitle,
+        string backupRoot)
     {
         try
         {
@@ -195,7 +381,7 @@ internal static class SaveBackupService
                 RedirectStandardError = true,
             };
 
-            psi.ArgumentList.Add("backup");
+            psi.ArgumentList.Add(action);
             psi.ArgumentList.Add("--path");
             psi.ArgumentList.Add(backupRoot);
             psi.ArgumentList.Add("--force");
@@ -224,18 +410,21 @@ internal static class SaveBackupService
                 {
                     // Ignore kill failure.
                 }
-                return (false, "Ludusavi backup timed out after 60 seconds.");
+                return (false, $"Ludusavi {action} timed out after 60 seconds.");
             }
 
             var stdout = stdoutTask.GetAwaiter().GetResult();
             var stderr = stderrTask.GetAwaiter().GetResult();
+            var verbPast = string.Equals(action, "restore", StringComparison.OrdinalIgnoreCase)
+                ? "restored"
+                : "backed up";
 
             if (TryParseLudusaviSummary(stdout, out int gamesFound, out int totalFiles, out long totalBytes))
             {
                 if (gamesFound == 0 || totalFiles == 0)
                 {
                     var label = string.IsNullOrWhiteSpace(gameTitle) ? "any installed games" : $"\"{gameTitle}\"";
-                    return (false, $"Ludusavi found no local saves for {label}. You can set a custom Save Folder in Edit Game (Ctrl+E).");
+                    return (false, $"Ludusavi found no saves to {action} for {label}. You can also set a Save Folder in Edit Game (Ctrl+E).");
                 }
 
                 var targetLabel = string.IsNullOrWhiteSpace(gameTitle)
@@ -244,7 +433,8 @@ internal static class SaveBackupService
 
                 return (true, string.Format(
                     CultureInfo.InvariantCulture,
-                    "Ludusavi backed up {0} ({1} file(s), {2}).",
+                    "Ludusavi {0} {1} ({2} file(s), {3}).",
+                    verbPast,
                     targetLabel,
                     totalFiles,
                     FormatBytes(totalBytes)));
@@ -253,8 +443,8 @@ internal static class SaveBackupService
             if (proc.ExitCode == 0)
             {
                 return (true, string.IsNullOrWhiteSpace(gameTitle)
-                    ? "Ludusavi backup completed."
-                    : $"Ludusavi backed up \"{gameTitle}\".");
+                    ? $"Ludusavi {action} completed."
+                    : $"Ludusavi {verbPast} \"{gameTitle}\".");
             }
 
             var errorDetail = !string.IsNullOrWhiteSpace(stderr) ? stderr.Trim() : $"exit code {proc.ExitCode}";
@@ -262,7 +452,7 @@ internal static class SaveBackupService
         }
         catch (Exception ex)
         {
-            return (false, $"Ludusavi backup failed: {ex.Message}");
+            return (false, $"Ludusavi {action} failed: {ex.Message}");
         }
     }
 
@@ -316,11 +506,6 @@ internal static class SaveBackupService
                         {
                             bytesCount = tb;
                         }
-                        else if (reader.ValueTextEquals("changedGames"u8))
-                        {
-                            reader.Read();
-                            reader.Skip();
-                        }
                         else
                         {
                             reader.Read();
@@ -333,7 +518,6 @@ internal static class SaveBackupService
 
             if (foundOverall && gamesCount > 0 && filesCount == 0)
             {
-                // Ludusavi --api reports processedGames and processedBytes in overall; infer >= 1 file if bytes > 0.
                 filesCount = bytesCount > 0 ? Math.Max(1, gamesCount) : 0;
             }
 
@@ -356,7 +540,6 @@ internal static class SaveBackupService
             }
         }
 
-        // Check PATH environment variable
         var pathEnv = Environment.GetEnvironmentVariable("PATH");
         if (!string.IsNullOrWhiteSpace(pathEnv))
         {
@@ -377,7 +560,6 @@ internal static class SaveBackupService
             }
         }
 
-        // Common winget / scoop / user install paths
         var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         string[] common =
@@ -409,20 +591,5 @@ internal static class SaveBackupService
 
         var cleaned = sb.ToString().Trim().Trim('.');
         return string.IsNullOrWhiteSpace(cleaned) ? "GameSave" : cleaned;
-    }
-
-    private static string FormatBytes(long bytes)
-    {
-        if (bytes >= 1024 * 1024)
-        {
-            return string.Format(CultureInfo.InvariantCulture, "{0:0.1} MB", bytes / (1024.0 * 1024.0));
-        }
-
-        if (bytes >= 1024)
-        {
-            return string.Format(CultureInfo.InvariantCulture, "{0:0.0} KB", bytes / 1024.0);
-        }
-
-        return string.Format(CultureInfo.InvariantCulture, "{0} B", bytes);
     }
 }

@@ -61,25 +61,35 @@ internal sealed class SearchableGameMetadata
 }
 
 /// <summary>
-/// Lightweight span-based fuzzy and acronym matcher with store, pin, and completion-status prefixes
-/// (steam:, epic:, gog:, xbox:, quiver:, local:, manual:, pinned:, fav:, playing:, completed:, backlog:, status:).
+/// Lightweight span-based fuzzy and acronym matcher with store, emulator, pin, and completion-status prefixes
+/// (steam:, epic:, gog:, xbox:, quiver:, emu:, retroarch:, dolphin:, pcsx2:, rpcs3:, ppsspp:, ryujinx:, azahar:, mgba:,
+/// local:, manual:, pinned:, playing:, completed:, backlog:, onhold:, dropped:, status:).
 /// </summary>
 internal static class FuzzySearch
 {
     internal readonly record struct ParsedQuery(
         StoreKind? StoreFilter,
+        bool EmulatorsOnly,
         GameCompletionStatus? StatusFilter,
         bool PinnedOnly,
         string[] Terms);
+
+    public static bool HasActiveFilters(in ParsedQuery query) =>
+        query.StoreFilter.HasValue
+        || query.EmulatorsOnly
+        || query.StatusFilter.HasValue
+        || query.PinnedOnly
+        || query.Terms.Length > 0;
 
     public static ParsedQuery ParseQuery(string? rawQuery)
     {
         if (string.IsNullOrWhiteSpace(rawQuery))
         {
-            return new ParsedQuery(null, null, false, []);
+            return new ParsedQuery(null, false, null, false, []);
         }
 
         StoreKind? storeFilter = null;
+        bool emulatorsOnly = false;
         GameCompletionStatus? statusFilter = null;
         bool pinnedOnly = false;
         var terms = new List<string>(4);
@@ -114,6 +124,60 @@ internal static class FuzzySearch
             if (TryConsumePrefix(token, "quiver:", out rest) || TryConsumePrefix(token, "recomp:", out rest))
             {
                 storeFilter = StoreKind.Quiver;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "emu:", out rest) || TryConsumePrefix(token, "rom:", out rest))
+            {
+                emulatorsOnly = true;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "retroarch:", out rest))
+            {
+                storeFilter = StoreKind.RetroArch;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "dolphin:", out rest))
+            {
+                storeFilter = StoreKind.Dolphin;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "pcsx2:", out rest) || TryConsumePrefix(token, "ps2:", out rest))
+            {
+                storeFilter = StoreKind.Pcsx2;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "rpcs3:", out rest) || TryConsumePrefix(token, "ps3:", out rest))
+            {
+                storeFilter = StoreKind.Rpcs3;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "ppsspp:", out rest) || TryConsumePrefix(token, "psp:", out rest))
+            {
+                storeFilter = StoreKind.Ppsspp;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "ryujinx:", out rest) || TryConsumePrefix(token, "switch:", out rest))
+            {
+                storeFilter = StoreKind.Ryujinx;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "azahar:", out rest) || TryConsumePrefix(token, "3ds:", out rest))
+            {
+                storeFilter = StoreKind.Azahar;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "mgba:", out rest) || TryConsumePrefix(token, "gba:", out rest))
+            {
+                storeFilter = StoreKind.Mgba;
                 AddIfNotEmpty(terms, rest);
                 continue;
             }
@@ -178,7 +242,7 @@ internal static class FuzzySearch
             terms.Add(token);
         }
 
-        return new ParsedQuery(storeFilter, statusFilter, pinnedOnly, [.. terms]);
+        return new ParsedQuery(storeFilter, emulatorsOnly, statusFilter, pinnedOnly, [.. terms]);
     }
 
     public static int Score(
@@ -188,6 +252,11 @@ internal static class FuzzySearch
         bool includeInstallDir = false)
     {
         if (query.StoreFilter.HasValue && game.Store != query.StoreFilter.Value)
+        {
+            return 0;
+        }
+
+        if (query.EmulatorsOnly && !game.Store.IsEmulator())
         {
             return 0;
         }

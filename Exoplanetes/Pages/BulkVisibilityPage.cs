@@ -52,7 +52,7 @@ internal sealed partial class BulkManageGamesPage : DynamicListPage
         Icon = new IconInfo("\uE762");
         Title = "Bulk Hide / Remove Games";
         Name = "Bulk Hide / Remove Games...";
-        PlaceholderText = "Filter by title, acronym, store (e.g. local:, quiver:, steam:), or folder — Enter toggles [✓]...";
+        PlaceholderText = "Filter by title, acronym, store (e.g. local:, emu:, dolphin:, steam:), or folder — Enter toggles [✓]...";
 
         EmptyContent = new CommandItem(new GoBackFromBulkCommand())
         {
@@ -72,10 +72,7 @@ internal sealed partial class BulkManageGamesPage : DynamicListPage
     {
         var snapshot = GetVisibleGames();
         var parsedQuery = FuzzySearch.ParseQuery(_currentSearch);
-        var hasQuery = parsedQuery.StoreFilter.HasValue
-            || parsedQuery.StatusFilter.HasValue
-            || parsedQuery.PinnedOnly
-            || parsedQuery.Terms.Length > 0;
+        var hasQuery = FuzzySearch.HasActiveFilters(in parsedQuery);
 
         List<IndexedBulkEntry> filtered;
         if (!hasQuery)
@@ -375,11 +372,19 @@ internal sealed partial class BulkManageGamesPage : DynamicListPage
         StoreKind.Manual => 0,
         StoreKind.Local => 1,
         StoreKind.Quiver => 2,
-        StoreKind.Steam => 3,
-        StoreKind.Epic => 4,
-        StoreKind.Gog => 5,
-        StoreKind.Xbox => 6,
-        _ => 7,
+        StoreKind.RetroArch => 3,
+        StoreKind.Dolphin => 4,
+        StoreKind.Pcsx2 => 5,
+        StoreKind.Rpcs3 => 6,
+        StoreKind.Ppsspp => 7,
+        StoreKind.Ryujinx => 8,
+        StoreKind.Azahar => 9,
+        StoreKind.Mgba => 10,
+        StoreKind.Steam => 11,
+        StoreKind.Epic => 12,
+        StoreKind.Gog => 13,
+        StoreKind.Xbox => 14,
+        _ => 15,
     };
 
     private sealed record IndexedBulkEntry(

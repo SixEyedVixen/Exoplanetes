@@ -45,6 +45,18 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         "Leave blank to auto-detect %APPDATA%\\com.quiverlauncher.app and legacy RecompLauncher paths.",
         string.Empty);
 
+    private readonly ToggleSetting _scanEmulators = new(
+        Namespaced(nameof(ScanEmulators)),
+        "Scan Console & Handheld Emulators",
+        "Discover ROMs and direct-launch targets from RetroArch, Dolphin, PCSX2, RPCS3, PPSSPP, Ryujinx, Azahar, and mGBA.",
+        true);
+
+    private readonly TextSetting _emulatorRomMappings = new(
+        Namespaced(nameof(EmulatorRomMappings)),
+        "Custom Emulator ROM mappings (optional)",
+        "One per line: Emulator | ExePath (optional) | RomFolder | CorePath (optional), e.g. Dolphin | C:\\Emulators\\Dolphin\\Dolphin.exe | D:\\ROMs\\GC",
+        string.Empty);
+
     private readonly ToggleSetting _scanLocalFolders = new(
         Namespaced(nameof(ScanLocalFolders)),
         "Scan custom local folders",
@@ -91,10 +103,52 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         "Leave blank to auto-detect ludusavi.exe from PATH for automatic save discovery.",
         string.Empty);
 
+    private readonly ToggleSetting _enableAchievements = new(
+        Namespaced(nameof(EnableAchievements)),
+        "Enable local achievements (Steam, Steam emulators & Achievement Watcher)",
+        "Read local Steam appcache stats and Goldberg/GSE/Nemirtingas/RUNE/AW achievement files with zero API keys.",
+        true);
+
+    private readonly ToggleSetting _enableRetroAchievements = new(
+        Namespaced(nameof(EnableRetroAchievements)),
+        "Enable RetroAchievements (Emulators Only)",
+        "Query RetroAchievements progress strictly for emulated console/handheld ROMs (never PC store games).",
+        false);
+
+    private readonly TextSetting _retroAchievementsUsername = new(
+        Namespaced(nameof(RetroAchievementsUsername)),
+        "RetroAchievements username",
+        "Your RetroAchievements.org username (used only for emulator games when RetroAchievements is enabled).",
+        string.Empty);
+
+    private readonly TextSetting _retroAchievementsApiKey = new(
+        Namespaced(nameof(RetroAchievementsApiKey)),
+        "RetroAchievements Web API key",
+        "Found in RetroAchievements.org Settings -> Keys (stored locally in settings.json).",
+        string.Empty);
+
+    private readonly ToggleSetting _enableIgdbArtwork = new(
+        Namespaced(nameof(EnableIgdbArtwork)),
+        "Enable IGDB artwork enrichment (toggleable)",
+        "Allow on-demand downloading of covers, heroes, and screenshots from IGDB into local disk cache.",
+        false);
+
+    private readonly TextSetting _igdbClientId = new(
+        Namespaced(nameof(IgdbClientId)),
+        "IGDB / Twitch Client ID",
+        "Free Twitch Developer Client ID used only when IGDB artwork enrichment is toggled on.",
+        string.Empty);
+
+    private readonly TextSetting _igdbClientSecret = new(
+        Namespaced(nameof(IgdbClientSecret)),
+        "IGDB / Twitch Client Secret",
+        "Free Twitch Developer Client Secret used only when IGDB artwork enrichment is toggled on.",
+        string.Empty);
+
     private readonly ToggleSetting _showDetailsPane = new(
         Namespaced(nameof(ShowDetailsPane)),
         "Show game preview pane",
-        "Display cover art, install path, playtime, status, and last played details beside results.",
+        "Display cover art, install path, playtime, achievements, status, notes, and last played details beside results.",
         true);
 
     public bool ScanSteam => _scanSteam.Value;
@@ -103,6 +157,8 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     public bool ScanXbox => _scanXbox.Value;
     public bool ScanQuiver => _scanQuiver.Value;
     public string QuiverFolder => _quiverFolder.Value ?? string.Empty;
+    public bool ScanEmulators => _scanEmulators.Value;
+    public string EmulatorRomMappings => _emulatorRomMappings.Value ?? string.Empty;
     public bool ScanLocalFolders => _scanLocalFolders.Value;
     public string LocalFolders => _localFolders.Value ?? string.Empty;
     public int ScanDepth => int.TryParse(_scanDepth.Value, out var depth) ? depth : 2;
@@ -110,6 +166,13 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     public bool TrackPlaytimeSessions => _trackPlaytimeSessions.Value;
     public string SaveBackupFolder => _saveBackupFolder.Value ?? string.Empty;
     public string LudusaviPath => _ludusaviPath.Value ?? string.Empty;
+    public bool EnableAchievements => _enableAchievements.Value;
+    public bool EnableRetroAchievements => _enableRetroAchievements.Value;
+    public string RetroAchievementsUsername => _retroAchievementsUsername.Value ?? string.Empty;
+    public string RetroAchievementsApiKey => _retroAchievementsApiKey.Value ?? string.Empty;
+    public bool EnableIgdbArtwork => _enableIgdbArtwork.Value;
+    public string IgdbClientId => _igdbClientId.Value ?? string.Empty;
+    public string IgdbClientSecret => _igdbClientSecret.Value ?? string.Empty;
     public bool ShowDetailsPane => _showDetailsPane.Value;
 
     public event EventHandler? Changed;
@@ -124,6 +187,8 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         Settings.Add(_scanXbox);
         Settings.Add(_scanQuiver);
         Settings.Add(_quiverFolder);
+        Settings.Add(_scanEmulators);
+        Settings.Add(_emulatorRomMappings);
         Settings.Add(_scanLocalFolders);
         Settings.Add(_localFolders);
         Settings.Add(_scanDepth);
@@ -131,6 +196,13 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         Settings.Add(_trackPlaytimeSessions);
         Settings.Add(_saveBackupFolder);
         Settings.Add(_ludusaviPath);
+        Settings.Add(_enableAchievements);
+        Settings.Add(_enableRetroAchievements);
+        Settings.Add(_retroAchievementsUsername);
+        Settings.Add(_retroAchievementsApiKey);
+        Settings.Add(_enableIgdbArtwork);
+        Settings.Add(_igdbClientId);
+        Settings.Add(_igdbClientSecret);
         Settings.Add(_showDetailsPane);
 
         LoadSettings();
@@ -176,6 +248,31 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         _trackPlaytimeSessions.Value = trackPlaytimeSessions;
         _saveBackupFolder.Value = saveBackupFolder;
         _ludusaviPath.Value = ludusaviPath;
+
+        SaveSettings();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void UpdateIntegrationsConfiguration(
+        bool scanEmulators,
+        string emulatorRomMappings,
+        bool enableAchievements,
+        bool enableRetroAchievements,
+        string retroAchievementsUsername,
+        string retroAchievementsApiKey,
+        bool enableIgdbArtwork,
+        string igdbClientId,
+        string igdbClientSecret)
+    {
+        _scanEmulators.Value = scanEmulators;
+        _emulatorRomMappings.Value = emulatorRomMappings;
+        _enableAchievements.Value = enableAchievements;
+        _enableRetroAchievements.Value = enableRetroAchievements;
+        _retroAchievementsUsername.Value = retroAchievementsUsername;
+        _retroAchievementsApiKey.Value = retroAchievementsApiKey;
+        _enableIgdbArtwork.Value = enableIgdbArtwork;
+        _igdbClientId.Value = igdbClientId;
+        _igdbClientSecret.Value = igdbClientSecret;
 
         SaveSettings();
         Changed?.Invoke(this, EventArgs.Empty);

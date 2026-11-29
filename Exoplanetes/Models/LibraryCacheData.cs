@@ -14,6 +14,12 @@ internal sealed class CachedGameDto
     public long? LastPlayedUnix { get; set; }
     public long? PlaytimeMinutes { get; set; }
     public string? LaunchArguments { get; set; }
+    public string? EmulatorCorePath { get; set; }
+    public string? RomPath { get; set; }
+    public int AchievementsUnlocked { get; set; }
+    public int AchievementsTotal { get; set; }
+    public string? AchievementsSource { get; set; }
+    public int? RetroAchievementsGameId { get; set; }
 
     public static CachedGameDto FromGameEntry(GameEntry game) => new()
     {
@@ -29,6 +35,12 @@ internal sealed class CachedGameDto
         LastPlayedUnix = game.LastPlayedUnix,
         PlaytimeMinutes = game.PlaytimeMinutes,
         LaunchArguments = game.LaunchArguments,
+        EmulatorCorePath = game.EmulatorCorePath,
+        RomPath = game.RomPath,
+        AchievementsUnlocked = game.AchievementsUnlocked,
+        AchievementsTotal = game.AchievementsTotal,
+        AchievementsSource = game.AchievementsSource,
+        RetroAchievementsGameId = game.RetroAchievementsGameId,
     };
 
     public GameEntry ToGameEntry()
@@ -46,7 +58,13 @@ internal sealed class CachedGameDto
             HeroUrl: HeroUrl,
             LastPlayedUnix: LastPlayedUnix,
             PlaytimeMinutes: PlaytimeMinutes,
-            LaunchArguments: LaunchArguments);
+            LaunchArguments: LaunchArguments,
+            EmulatorCorePath: EmulatorCorePath,
+            RomPath: RomPath,
+            AchievementsUnlocked: AchievementsUnlocked,
+            AchievementsTotal: AchievementsTotal,
+            AchievementsSource: AchievementsSource,
+            RetroAchievementsGameId: RetroAchievementsGameId);
     }
 }
 

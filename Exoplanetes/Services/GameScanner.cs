@@ -9,9 +9,9 @@ internal static class GameScanner
 {
     /// <summary>
     /// Loads the cached game list from library_cache.json + ManualGamesStore without touching
-    /// Steam, Epic, GOG, Xbox, Quiver, or custom local folders on disk.
+    /// Steam, Epic, GOG, Xbox, Quiver, Emulators, or custom local folders on disk.
     /// </summary>
-    public static IReadOnlyList<GameEntry> LoadCachedUnfiltered()
+    public static IReadOnlyList<GameEntry> LoadCachedUnfiltered(bool includeIgdbArt = false)
     {
         var cached = LibraryCacheStore.Read();
         var manual = ManualGamesStore.Scan();
@@ -23,7 +23,6 @@ internal static class GameScanner
         {
             if (game.Store == StoreKind.Manual)
             {
-                // Always prefer live ManualGamesStore so multi-add/remove reflects immediately without full disk scan.
                 continue;
             }
             combined.Add(game);
@@ -37,26 +36,35 @@ internal static class GameScanner
             }
         }
 
-        return MergePlayHistory(combined);
+        var merged = MergePlayHistoryAndAchievements(combined);
+        if (includeIgdbArt)
+        {
+            for (int i = 0; i < merged.Count; i++)
+            {
+                merged[i] = ArtworkService.ApplyCachedIgdbArtwork(merged[i], igdbEnabled: true);
+            }
+        }
+        return merged;
     }
 
     /// <summary>
-    /// Loads cached games and applies live overrides, play history, completion status, and sorting
-    /// without running any filesystem or registry scanners.
+    /// Loads cached games and applies live overrides, play history, achievement summaries,
+    /// cached artwork (when IGDB toggle is ON), and sorting without running any filesystem/registry scans.
     /// </summary>
-    public static IReadOnlyList<GameEntry> LoadCached()
+    public static IReadOnlyList<GameEntry> LoadCached(SettingsManager? settings = null)
     {
-        var raw = LoadCachedUnfiltered();
+        var igdbEnabled = settings?.EnableIgdbArtwork == true;
+        var raw = LoadCachedUnfiltered(includeIgdbArt: igdbEnabled);
         return ApplyOverridesAndSort(raw);
     }
 
     /// <summary>
-    /// Explicitly scans all enabled game sources in parallel and persists the raw snapshot
-    /// to library_cache.json. Only invoked when the user explicitly requests a scan.
+    /// Explicitly scans all enabled game sources (including emulators and local achievement counts) in parallel
+    /// and persists the raw snapshot to library_cache.json. Only invoked when the user explicitly requests a scan.
     /// </summary>
     public static IReadOnlyList<GameEntry> ScanUnfiltered(SettingsManager settings, Action? onThumbnailsUpdated = null)
     {
-        var tasks = new List<Task<IReadOnlyList<GameEntry>>>(7);
+        var tasks = new List<Task<IReadOnlyList<GameEntry>>>(8);
 
         if (settings.ScanSteam)
         {
@@ -82,6 +90,11 @@ internal static class GameScanner
         {
             var quiverFolder = settings.QuiverFolder;
             tasks.Add(Task.Run(() => QuiverScanner.Scan(quiverFolder)));
+        }
+
+        if (settings.ScanEmulators)
+        {
+            tasks.Add(Task.Run(() => EmulatorScanner.Scan(settings)));
         }
 
         if (settings.ScanLocalFolders)
@@ -121,8 +134,21 @@ internal static class GameScanner
             results.AddRange(batch);
         }
 
-        LibraryCacheStore.Save(results);
-        return MergePlayHistory(results);
+        // Refresh strictly offline/local achievement counts (Steam local Binary VDF & Steam emulators) during manual scan.
+        AchievementService.ScanLocalSummaries(results, settings);
+
+        var merged = MergePlayHistoryAndAchievements(results);
+        LibraryCacheStore.Save(merged);
+
+        if (settings.EnableIgdbArtwork)
+        {
+            for (int i = 0; i < merged.Count; i++)
+            {
+                merged[i] = ArtworkService.ApplyCachedIgdbArtwork(merged[i], igdbEnabled: true);
+            }
+        }
+
+        return merged;
     }
 
     /// <summary>
@@ -135,36 +161,72 @@ internal static class GameScanner
         return ApplyOverridesAndSort(raw);
     }
 
-    private static List<GameEntry> MergePlayHistory(List<GameEntry> results)
+    private static List<GameEntry> MergePlayHistoryAndAchievements(List<GameEntry> results)
     {
         var statsMap = LaunchHistory.ReadStats();
+        var achMap = AchievementService.ReadSummaries();
+
         for (int i = 0; i < results.Count; i++)
         {
             var game = results[i];
-            if (!statsMap.TryGetValue(game.HistoryKey, out var stats))
+            bool changed = false;
+
+            long? effectiveLastPlayed = game.LastPlayedUnix;
+            long? effectivePlaytime = game.PlaytimeMinutes;
+            var status = game.Status;
+            long? completedUnix = game.CompletedUnix;
+            int launchCount = game.LaunchCount;
+
+            if (statsMap.TryGetValue(game.HistoryKey, out var stats))
             {
-                continue;
+                var mergedLastPlayed = Math.Max(game.LastPlayedUnix ?? 0, stats.LastPlayedUnix);
+                effectiveLastPlayed = mergedLastPlayed > 0 ? mergedLastPlayed : game.LastPlayedUnix;
+
+                long mergedPlaytime = game.Store == StoreKind.Steam
+                    ? Math.Max(game.PlaytimeMinutes ?? 0, stats.TrackedPlaytimeMinutes)
+                    : (game.PlaytimeMinutes ?? 0) + stats.TrackedPlaytimeMinutes;
+
+                effectivePlaytime = mergedPlaytime > 0 ? mergedPlaytime : game.PlaytimeMinutes;
+                status = GameCompletionStatusExtensions.ParseOrDefault(stats.Status);
+                completedUnix = stats.CompletedUnix;
+                launchCount = stats.LaunchCount;
+                changed = true;
             }
 
-            var mergedLastPlayed = Math.Max(game.LastPlayedUnix ?? 0, stats.LastPlayedUnix);
-            long? effectiveLastPlayed = mergedLastPlayed > 0 ? mergedLastPlayed : game.LastPlayedUnix;
+            int achUnlocked = game.AchievementsUnlocked;
+            int achTotal = game.AchievementsTotal;
+            string? achSource = game.AchievementsSource;
+            int? raGameId = game.RetroAchievementsGameId;
 
-            // For Steam, take the max of Steam's localconfig.vdf playtime and tracked playtime
-            // to prevent double-counting. For all other launchers, tracked playtime is authoritative.
-            long mergedPlaytime = game.Store == StoreKind.Steam
-                ? Math.Max(game.PlaytimeMinutes ?? 0, stats.TrackedPlaytimeMinutes)
-                : (game.PlaytimeMinutes ?? 0) + stats.TrackedPlaytimeMinutes;
-
-            long? effectivePlaytime = mergedPlaytime > 0 ? mergedPlaytime : game.PlaytimeMinutes;
-
-            results[i] = game with
+            if (achMap.TryGetValue(game.HistoryKey, out var achSummary))
             {
-                LastPlayedUnix = effectiveLastPlayed,
-                PlaytimeMinutes = effectivePlaytime,
-                Status = GameCompletionStatusExtensions.ParseOrDefault(stats.Status),
-                CompletedUnix = stats.CompletedUnix,
-                LaunchCount = stats.LaunchCount,
-            };
+                // Enforce emulator-only scope for RetroAchievements summaries as well.
+                bool isRaEntry = string.Equals(achSummary.Source, "RetroAchievements", StringComparison.OrdinalIgnoreCase);
+                if (!isRaEntry || game.Store.IsEmulator())
+                {
+                    achUnlocked = achSummary.Unlocked;
+                    achTotal = achSummary.Total;
+                    achSource = achSummary.Source;
+                    raGameId ??= achSummary.RetroAchievementsGameId;
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                results[i] = game with
+                {
+                    LastPlayedUnix = effectiveLastPlayed,
+                    PlaytimeMinutes = effectivePlaytime,
+                    Status = status,
+                    CompletedUnix = completedUnix,
+                    LaunchCount = launchCount,
+                    AchievementsUnlocked = achUnlocked,
+                    AchievementsTotal = achTotal,
+                    AchievementsSource = achSource,
+                    RetroAchievementsGameId = raGameId,
+                };
+            }
         }
 
         return results;
@@ -192,9 +254,17 @@ internal static class GameScanner
                     ? ov.CustomIconPath.Trim()
                     : game.IconPath;
 
+                var effectiveHeroPath = !string.IsNullOrWhiteSpace(ov.CustomHeroPath) && File.Exists(ov.CustomHeroPath)
+                    ? ov.CustomHeroPath.Trim()
+                    : game.HeroPath;
+
                 var effectiveArgs = !string.IsNullOrWhiteSpace(ov.LaunchArguments)
                     ? ov.LaunchArguments.Trim()
                     : game.LaunchArguments;
+
+                var effectiveCore = !string.IsNullOrWhiteSpace(ov.EmulatorCorePath)
+                    ? ov.EmulatorCorePath.Trim()
+                    : game.EmulatorCorePath;
 
                 var effectivePlaytime = game.PlaytimeMinutes;
                 if (ov.ManualPlaytimeOffsetMinutes is > 0)
@@ -206,10 +276,16 @@ internal static class GameScanner
                 {
                     Title = effectiveTitle,
                     IconPath = effectiveIconPath,
+                    HeroPath = effectiveHeroPath,
                     IsPinned = ov.Pinned,
                     LaunchArguments = effectiveArgs,
                     RunAsAdmin = ov.RunAsAdmin,
                     SaveFolderPath = ov.SaveFolderPath,
+                    ScreenshotFolderPath = ov.ScreenshotFolderPath,
+                    GameNote = ov.GameNote,
+                    EmulatorCorePath = effectiveCore,
+                    SteamAppIdOverride = ov.SteamAppIdOverride,
+                    RetroAchievementsGameId = ov.RetroAchievementsGameId ?? game.RetroAchievementsGameId,
                     PlaytimeMinutes = effectivePlaytime,
                 });
             }
@@ -247,51 +323,80 @@ internal static class GameScanner
     {
         try
         {
-            if (!string.IsNullOrEmpty(game.InstallDir) && !Directory.Exists(game.InstallDir))
-            {
-                return (false, $"Install folder not found: {game.InstallDir}", 0);
-            }
+            ProcessStartInfo psi;
 
-            bool isFileTarget = game.Store is StoreKind.Local or StoreKind.Manual or StoreKind.Gog or StoreKind.Quiver;
-            if (isFileTarget && !File.Exists(game.LaunchTarget))
+            if (game.Store.IsEmulator())
             {
-                return (false, $"Game executable or shortcut not found: {game.LaunchTarget}", 0);
-            }
-
-            var target = game.LaunchTarget;
-            var args = game.LaunchArguments?.Trim();
-
-            var psi = new ProcessStartInfo
-            {
-                UseShellExecute = true,
-            };
-
-            if (isFileTarget)
-            {
-                psi.FileName = target;
-                if (!string.IsNullOrEmpty(args))
+                if (!File.Exists(game.LaunchTarget))
                 {
-                    psi.Arguments = args;
+                    return (false, $"Emulator executable not found: {game.LaunchTarget}", 0);
                 }
 
-                if (game.RunAsAdmin)
+                var romToCheck = game.RomPath ?? string.Empty;
+                var physicalRom = romToCheck.Contains('#', StringComparison.Ordinal)
+                    ? romToCheck[..romToCheck.IndexOf('#', StringComparison.Ordinal)]
+                    : romToCheck;
+
+                if (!string.IsNullOrWhiteSpace(physicalRom) && !File.Exists(physicalRom))
                 {
-                    psi.Verb = "runas";
+                    return (false, $"ROM file not found: {physicalRom}", 0);
                 }
-            }
-            else if (game.Store == StoreKind.Steam && !string.IsNullOrEmpty(args))
-            {
-                var appId = game.SourceId;
-                psi.FileName = $"steam://run/{appId}//{Uri.EscapeDataString(args)}";
+
+                var builtPsi = EmulatorScanner.BuildDirectLaunchProcessStartInfo(game);
+                if (builtPsi is null)
+                {
+                    return (false, "Could not build direct emulator launch command.", 0);
+                }
+                psi = builtPsi;
             }
             else
             {
-                psi.FileName = target;
-            }
+                if (!string.IsNullOrEmpty(game.InstallDir) && !Directory.Exists(game.InstallDir))
+                {
+                    return (false, $"Install folder not found: {game.InstallDir}", 0);
+                }
 
-            if (!string.IsNullOrEmpty(game.WorkingDir) && Directory.Exists(game.WorkingDir))
-            {
-                psi.WorkingDirectory = game.WorkingDir;
+                bool isFileTarget = game.Store is StoreKind.Local or StoreKind.Manual or StoreKind.Gog or StoreKind.Quiver;
+                if (isFileTarget && !File.Exists(game.LaunchTarget))
+                {
+                    return (false, $"Game executable or shortcut not found: {game.LaunchTarget}", 0);
+                }
+
+                var target = game.LaunchTarget;
+                var args = game.LaunchArguments?.Trim();
+
+                psi = new ProcessStartInfo
+                {
+                    UseShellExecute = true,
+                };
+
+                if (isFileTarget)
+                {
+                    psi.FileName = target;
+                    if (!string.IsNullOrEmpty(args))
+                    {
+                        psi.Arguments = args;
+                    }
+
+                    if (game.RunAsAdmin)
+                    {
+                        psi.Verb = "runas";
+                    }
+                }
+                else if (game.Store == StoreKind.Steam && !string.IsNullOrEmpty(args))
+                {
+                    var appId = game.SourceId;
+                    psi.FileName = $"steam://run/{appId}//{Uri.EscapeDataString(args)}";
+                }
+                else
+                {
+                    psi.FileName = target;
+                }
+
+                if (!string.IsNullOrEmpty(game.WorkingDir) && Directory.Exists(game.WorkingDir))
+                {
+                    psi.WorkingDirectory = game.WorkingDir;
+                }
             }
 
             var startedProcess = Process.Start(psi);
