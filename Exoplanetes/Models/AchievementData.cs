@@ -7,10 +7,18 @@ internal sealed class AchievementItem
     public string Description { get; set; } = string.Empty;
     public bool Unlocked { get; set; }
     public long? UnlockedUnix { get; set; }
+    public int Progress { get; set; }
+    public int MaxProgress { get; set; }
     public bool Hidden { get; set; }
     public int Points { get; set; }
     public string? IconPath { get; set; }
 }
+
+internal readonly record struct AchievementUnlockState(
+    bool Unlocked,
+    long? UnlockedUnix,
+    int Progress = 0,
+    int MaxProgress = 0);
 
 internal sealed class GameAchievementSnapshot
 {

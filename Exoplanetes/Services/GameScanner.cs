@@ -401,6 +401,7 @@ internal static class GameScanner
 
             var startedProcess = Process.Start(psi);
             var recorded = LaunchHistory.RecordLaunch(game);
+            AchievementWatcherService.NotifyGameLaunched(game);
 
             if (trackPlaytimeSession)
             {

@@ -1,5 +1,6 @@
 using Exoplanetes.Helpers;
 using Exoplanetes.Pages;
+using Exoplanetes.Services;
 using Microsoft.CommandPalette.Extensions;
 using Microsoft.CommandPalette.Extensions.Toolkit;
 using Windows.System;
@@ -18,6 +19,9 @@ public sealed partial class ExoplanetesCommandsProvider : CommandProvider
         Icon = IconHelpers.FromRelativePath("Assets\\ExoplanetesLogo.png");
         Settings = _settingsManager.Settings;
 
+        AchievementWatcherService.SyncWithSettings(_settingsManager);
+        _settingsManager.Changed += (_, _) => AchievementWatcherService.SyncWithSettings(_settingsManager);
+
         _gamesPage = new GamesPage(_settingsManager);
 
         _commands = [
@@ -35,6 +39,7 @@ public sealed partial class ExoplanetesCommandsProvider : CommandProvider
                     {
                         RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.L),
                     },
+                    new CommandContextItem(new ToggleAchievementWatcherCommand(_settingsManager)),
                     new CommandContextItem(new ConfigureIntegrationsPage(_settingsManager, _gamesPage.ReloadFromCache, _gamesPage.ScanLibrary)),
                     new CommandContextItem(new MultiAddGamesCommand(_gamesPage.ReloadFromCache))
                     {

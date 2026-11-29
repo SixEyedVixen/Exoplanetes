@@ -12,6 +12,9 @@ internal sealed class IntegrationsFormPayload
     public string? ScanEmulators { get; set; }
     public string? EmulatorRomMappings { get; set; }
     public string? EnableAchievements { get; set; }
+    public string? AchievementWatcherEnabled { get; set; }
+    public string? LiveAlertsUseHttpFallback { get; set; }
+    public string? LiveAlertsBridgePort { get; set; }
     public string? EnableRetroAchievements { get; set; }
     public string? RetroAchievementsUsername { get; set; }
     public string? RetroAchievementsApiKey { get; set; }
@@ -25,6 +28,9 @@ internal sealed class IntegrationsFormData
     public string ScanEmulators { get; set; } = "true";
     public string EmulatorRomMappings { get; set; } = string.Empty;
     public string EnableAchievements { get; set; } = "true";
+    public string AchievementWatcherEnabled { get; set; } = "true";
+    public string LiveAlertsUseHttpFallback { get; set; } = "true";
+    public string LiveAlertsBridgePort { get; set; } = "6469";
     public string EnableRetroAchievements { get; set; } = "false";
     public string RetroAchievementsUsername { get; set; } = string.Empty;
     public string RetroAchievementsApiKey { get; set; } = string.Empty;
@@ -130,6 +136,25 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
                 },
                 {
                     "type": "Input.Toggle",
+                    "id": "AchievementWatcherEnabled",
+                    "title": "Enable Live Achievement Watcher -> live-alerts (real-time unlocks & progress, 0 MB when OFF)",
+                    "value": "${AchievementWatcherEnabled}"
+                },
+                {
+                    "type": "Input.Toggle",
+                    "id": "LiveAlertsUseHttpFallback",
+                    "title": "Use live-alerts HTTP Bridge Fallback (if WM_COPYDATA window is unavailable)",
+                    "value": "${LiveAlertsUseHttpFallback}"
+                },
+                {
+                    "type": "Input.Text",
+                    "id": "LiveAlertsBridgePort",
+                    "label": "live-alerts Bridge HTTP Port (default 6469)",
+                    "placeholder": "6469",
+                    "value": "${LiveAlertsBridgePort}"
+                },
+                {
+                    "type": "Input.Toggle",
                     "id": "EnableRetroAchievements",
                     "title": "Enable RetroAchievements (Emulators Only — never activates for PC store games)",
                     "value": "${EnableRetroAchievements}"
@@ -188,6 +213,9 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
             ScanEmulators = _settings.ScanEmulators ? "true" : "false",
             EmulatorRomMappings = _settings.EmulatorRomMappings,
             EnableAchievements = _settings.EnableAchievements ? "true" : "false",
+            AchievementWatcherEnabled = _settings.AchievementWatcherEnabled ? "true" : "false",
+            LiveAlertsUseHttpFallback = _settings.LiveAlertsUseHttpFallback ? "true" : "false",
+            LiveAlertsBridgePort = _settings.LiveAlertsBridgePort.ToString(System.Globalization.CultureInfo.InvariantCulture),
             EnableRetroAchievements = _settings.EnableRetroAchievements ? "true" : "false",
             RetroAchievementsUsername = _settings.RetroAchievementsUsername,
             RetroAchievementsApiKey = _settings.RetroAchievementsApiKey,
@@ -214,6 +242,9 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
             scanEmulators: ParseBool(parsed.ScanEmulators, _settings.ScanEmulators),
             emulatorRomMappings: (parsed.EmulatorRomMappings ?? string.Empty).Trim(),
             enableAchievements: ParseBool(parsed.EnableAchievements, _settings.EnableAchievements),
+            achievementWatcherEnabled: ParseBool(parsed.AchievementWatcherEnabled, _settings.AchievementWatcherEnabled),
+            liveAlertsUseHttpFallback: ParseBool(parsed.LiveAlertsUseHttpFallback, _settings.LiveAlertsUseHttpFallback),
+            liveAlertsBridgePort: (parsed.LiveAlertsBridgePort ?? "6469").Trim(),
             enableRetroAchievements: ParseBool(parsed.EnableRetroAchievements, _settings.EnableRetroAchievements),
             retroAchievementsUsername: (parsed.RetroAchievementsUsername ?? string.Empty).Trim(),
             retroAchievementsApiKey: (parsed.RetroAchievementsApiKey ?? string.Empty).Trim(),

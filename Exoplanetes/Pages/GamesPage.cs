@@ -395,6 +395,18 @@ internal sealed partial class GamesPage : DynamicListPage
                 Section = "Manage",
                 Tags = [new Tag("Integrations")],
             },
+            new ListItem(new ToggleAchievementWatcherCommand(_settings))
+            {
+                Title = _settings.AchievementWatcherEnabled
+                    ? "Live Achievement Alerts (live-alerts): ON"
+                    : "Live Achievement Alerts (live-alerts): OFF",
+                Subtitle = _settings.AchievementWatcherEnabled
+                    ? "Watching Steam & emulator achievement files for real-time live-alerts (Enter to turn OFF)"
+                    : "Paused with 0 MB overhead — press Enter to start watching for real-time live-alerts",
+                Icon = new IconInfo(_settings.AchievementWatcherEnabled ? "\uE735" : "\uE734"),
+                Section = "Manage",
+                Tags = [new Tag(_settings.AchievementWatcherEnabled ? "ON" : "OFF")],
+            },
             new ListItem(new BulkManageGamesPage(ReloadFromCache))
             {
                 Title = "Bulk Hide / Remove Games...",
@@ -459,9 +471,10 @@ internal sealed partial class GamesPage : DynamicListPage
     {
         var emu = _settings.ScanEmulators ? "Emulators ON" : "Emulators OFF";
         var ach = _settings.EnableAchievements ? "Local Achievements ON" : "Local Achievements OFF";
+        var live = _settings.AchievementWatcherEnabled ? "Live Alerts ON" : "Live Alerts OFF";
         var ra = _settings.EnableRetroAchievements ? "RetroAchievements ON (Emulators Only)" : "RetroAchievements OFF";
         var igdb = _settings.EnableIgdbArtwork ? "IGDB Art ON" : "IGDB Art OFF";
-        return string.Join("  •  ", emu, ach, ra, igdb);
+        return string.Join("  •  ", emu, ach, live, ra, igdb);
     }
 
     private static string BuildScanSummary(int visibleGameCount)
@@ -983,5 +996,31 @@ internal sealed partial class OpenPcGamingWikiCommand : InvokableCommand
             return CommandResult.KeepOpen();
         }
         return CommandResult.Dismiss();
+    }
+}
+
+internal sealed partial class ToggleAchievementWatcherCommand : InvokableCommand
+{
+    private readonly SettingsManager _settings;
+
+    public override string Name => _settings.AchievementWatcherEnabled
+        ? "Turn Off Live Achievement Alerts (live-alerts)"
+        : "Turn On Live Achievement Alerts (live-alerts)";
+
+    public override IconInfo Icon => new(_settings.AchievementWatcherEnabled ? "\uE735" : "\uE734");
+
+    public ToggleAchievementWatcherCommand(SettingsManager settings)
+    {
+        _settings = settings;
+    }
+
+    public override CommandResult Invoke()
+    {
+        var next = !_settings.AchievementWatcherEnabled;
+        _settings.SetAchievementWatcherEnabled(next);
+        new ToastStatusMessage(next
+            ? "Live Achievement Alerts (live-alerts) turned ON."
+            : "Live Achievement Alerts turned OFF (0 MB overhead).").Show();
+        return CommandResult.KeepOpen();
     }
 }

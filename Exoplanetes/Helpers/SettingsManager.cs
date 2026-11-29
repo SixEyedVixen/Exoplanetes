@@ -109,6 +109,24 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         "Read local Steam appcache stats and Goldberg/GSE/Nemirtingas/RUNE/AW achievement files with zero API keys.",
         true);
 
+    private readonly ToggleSetting _achievementWatcherEnabled = new(
+        Namespaced(nameof(AchievementWatcherEnabled)),
+        "Enable live Achievement Watcher alerts (live-alerts)",
+        "Watch Steam and emulator achievement files for real-time unlocks/progress and send alerts to live-alerts (0 MB when OFF).",
+        true);
+
+    private readonly ToggleSetting _liveAlertsUseHttpFallback = new(
+        Namespaced(nameof(LiveAlertsUseHttpFallback)),
+        "Use live-alerts HTTP Bridge fallback",
+        "If live-alerts is not reachable via WM_COPYDATA, post achievement JSON to http://127.0.0.1:<port>/event.",
+        true);
+
+    private readonly TextSetting _liveAlertsBridgePort = new(
+        Namespaced(nameof(LiveAlertsBridgePort)),
+        "live-alerts Bridge HTTP port",
+        "Localhost port used by live-alerts Bridge fallback (default 6469).",
+        "6469");
+
     private readonly ToggleSetting _enableRetroAchievements = new(
         Namespaced(nameof(EnableRetroAchievements)),
         "Enable RetroAchievements (Emulators Only)",
@@ -167,6 +185,9 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     public string SaveBackupFolder => _saveBackupFolder.Value ?? string.Empty;
     public string LudusaviPath => _ludusaviPath.Value ?? string.Empty;
     public bool EnableAchievements => _enableAchievements.Value;
+    public bool AchievementWatcherEnabled => _achievementWatcherEnabled.Value;
+    public bool LiveAlertsUseHttpFallback => _liveAlertsUseHttpFallback.Value;
+    public int LiveAlertsBridgePort => int.TryParse(_liveAlertsBridgePort.Value, out var port) && port is >= 1024 and <= 65535 ? port : 6469;
     public bool EnableRetroAchievements => _enableRetroAchievements.Value;
     public string RetroAchievementsUsername => _retroAchievementsUsername.Value ?? string.Empty;
     public string RetroAchievementsApiKey => _retroAchievementsApiKey.Value ?? string.Empty;
@@ -197,6 +218,9 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         Settings.Add(_saveBackupFolder);
         Settings.Add(_ludusaviPath);
         Settings.Add(_enableAchievements);
+        Settings.Add(_achievementWatcherEnabled);
+        Settings.Add(_liveAlertsUseHttpFallback);
+        Settings.Add(_liveAlertsBridgePort);
         Settings.Add(_enableRetroAchievements);
         Settings.Add(_retroAchievementsUsername);
         Settings.Add(_retroAchievementsApiKey);
@@ -257,6 +281,9 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         bool scanEmulators,
         string emulatorRomMappings,
         bool enableAchievements,
+        bool achievementWatcherEnabled,
+        bool liveAlertsUseHttpFallback,
+        string liveAlertsBridgePort,
         bool enableRetroAchievements,
         string retroAchievementsUsername,
         string retroAchievementsApiKey,
@@ -267,6 +294,11 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         _scanEmulators.Value = scanEmulators;
         _emulatorRomMappings.Value = emulatorRomMappings;
         _enableAchievements.Value = enableAchievements;
+        _achievementWatcherEnabled.Value = achievementWatcherEnabled;
+        _liveAlertsUseHttpFallback.Value = liveAlertsUseHttpFallback;
+        _liveAlertsBridgePort.Value = int.TryParse(liveAlertsBridgePort, out var port) && port is >= 1024 and <= 65535
+            ? port.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            : "6469";
         _enableRetroAchievements.Value = enableRetroAchievements;
         _retroAchievementsUsername.Value = retroAchievementsUsername;
         _retroAchievementsApiKey.Value = retroAchievementsApiKey;
@@ -274,6 +306,13 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         _igdbClientId.Value = igdbClientId;
         _igdbClientSecret.Value = igdbClientSecret;
 
+        SaveSettings();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SetAchievementWatcherEnabled(bool enabled)
+    {
+        _achievementWatcherEnabled.Value = enabled;
         SaveSettings();
         Changed?.Invoke(this, EventArgs.Empty);
     }

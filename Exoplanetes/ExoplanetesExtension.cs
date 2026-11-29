@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Exoplanetes.Services;
 using Microsoft.CommandPalette.Extensions;
 
 namespace Exoplanetes;
@@ -25,6 +26,7 @@ public sealed partial class ExoplanetesExtension : IExtension, IDisposable
 
     public void Dispose()
     {
+        AchievementWatcherService.Shutdown();
         _provider.Dispose();
         _extensionDisposedEvent.Set();
     }

@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -42,6 +43,21 @@ internal sealed class SteamEmuUnlockStateDto
 
     [JsonPropertyName("unlocked")]
     public bool Unlocked { get; set; }
+
+    [JsonPropertyName("progress")]
+    public int Progress { get; set; }
+
+    [JsonPropertyName("max_progress")]
+    public int MaxProgressSnake { get; set; }
+
+    [JsonPropertyName("cur_progress")]
+    public int CurProgressSnake { get; set; }
+
+    [JsonPropertyName("CurProgress")]
+    public int CurProgress { get; set; }
+
+    [JsonPropertyName("MaxProgress")]
+    public int MaxProgress { get; set; }
 }
 
 internal sealed class RaConsoleGameEntryDto
@@ -270,6 +286,94 @@ internal static class AchievementService
         return (null, "No local Steam stats, Goldberg/GSE/Nemirtingas/RUNE/EMPRESS files, or Achievement Watcher cache found for this game.");
     }
 
+    public static List<AchievementItem>? LoadSchemaForApp(string appId, string? installDir, string? steamRoot)
+    {
+        return LoadSchemaFromSteamSettings(installDir ?? string.Empty)
+            ?? LoadSchemaFromAchievementWatcher(appId)
+            ?? LoadSchemaFromSteamBinaryVdf(steamRoot, appId);
+    }
+
+    public static GameAchievementSnapshot? BuildSnapshotFromLocalFile(
+        string filePath,
+        string sourceName,
+        string appId,
+        string? installDir,
+        string? steamRoot)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath) || string.IsNullOrWhiteSpace(appId))
+        {
+            return null;
+        }
+
+        var schemaItems = LoadSchemaForApp(appId, installDir, steamRoot);
+        var fileName = Path.GetFileName(filePath);
+        if (fileName.StartsWith("UserGameStats_", StringComparison.OrdinalIgnoreCase)
+            && !fileName.StartsWith("UserGameStatsSchema_", StringComparison.OrdinalIgnoreCase)
+            && fileName.EndsWith(".bin", StringComparison.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrEmpty(steamRoot))
+            {
+                return null;
+            }
+
+            return TryLoadSteamLocalBinaryFile(filePath, steamRoot, appId, schemaItems);
+        }
+
+        var unlocks = ParseUnlockFile(filePath, schemaItems);
+        if (unlocks is null)
+        {
+            return null;
+        }
+
+        var items = MergeSchemaAndUnlocks(schemaItems, unlocks);
+        if (items.Count == 0)
+        {
+            return null;
+        }
+
+        return new GameAchievementSnapshot
+        {
+            Source = sourceName,
+            UnlockedCount = items.Count(i => i.Unlocked),
+            TotalCount = items.Count,
+            Items = items,
+        };
+    }
+
+    public static string? TryGetSteamAppName(string? steamRoot, string appId)
+    {
+        if (string.IsNullOrWhiteSpace(steamRoot) || string.IsNullOrWhiteSpace(appId))
+        {
+            return null;
+        }
+
+        try
+        {
+            var manifest = Path.Combine(steamRoot, "steamapps", $"appmanifest_{appId}.acf");
+            if (File.Exists(manifest))
+            {
+                foreach (var raw in File.ReadLines(manifest))
+                {
+                    var trimmed = raw.Trim();
+                    if (trimmed.StartsWith("\"name\"", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var parts = trimmed.Split('"', StringSplitOptions.RemoveEmptyEntries);
+                        if (parts.Length >= 2 && parts[0].Equals("name", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return parts[1].Trim();
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore unreadable manifests.
+        }
+
+        return null;
+    }
+
     private static GameAchievementSnapshot? LoadLocalPcAchievements(GameEntry game, string? steamRoot)
     {
         var appId = ResolveSteamAppId(game);
@@ -278,13 +382,11 @@ internal static class AchievementService
             return null;
         }
 
-        // 1) Check Steam Emulator unlock files (Goldberg, GSE, Nemirtingas, RUNE, CODEX, EMPRESS)
-        var emuUnlock = TryFindSteamEmuUnlocks(appId, game.InstallDir);
+        // 1) Load schema definitions first (needed by CRC32-indexed formats such as SmartSteamEmu stats.bin)
+        var schemaItems = LoadSchemaForApp(appId, game.InstallDir, steamRoot);
 
-        // 2) Load schema definitions (from steam_settings/achievements.json, Achievement Watcher cache, or Steam Binary VDF schema)
-        var schemaItems = LoadSchemaFromSteamSettings(game.InstallDir)
-            ?? LoadSchemaFromAchievementWatcher(appId)
-            ?? LoadSchemaFromSteamBinaryVdf(steamRoot, appId);
+        // 2) Check Steam Emulator unlock files (Goldberg, GSE, Nemirtingas, RUNE, CODEX, EMPRESS, SmartSteamEmu, SKIDROW, RLD!/3DM, Hoodlum, CreamAPI)
+        var emuUnlock = TryFindSteamEmuUnlocks(appId, game.InstallDir, schemaItems);
 
         if (emuUnlock is not null)
         {
@@ -409,21 +511,28 @@ internal static class AchievementService
         return null;
     }
 
-    private static (string SourceName, Dictionary<string, (bool Unlocked, long? UnlockedUnix)> Unlocks)? TryFindSteamEmuUnlocks(
+    private static (string SourceName, Dictionary<string, AchievementUnlockState> Unlocks)? TryFindSteamEmuUnlocks(
         string appId,
-        string installDir)
+        string installDir,
+        IReadOnlyList<AchievementItem>? schemaItems)
     {
         var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var publicDocs = Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments);
+        var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
 
-        var jsonCandidates = new List<(string Source, string Path)>
+        var candidates = new List<(string Source, string Path)>
         {
             ("GSE Fork", Path.Combine(appData, "GSE Saves", appId, "achievements.json")),
             ("Goldberg SteamEmu", Path.Combine(appData, "Goldberg SteamEmu Saves", appId, "achievements.json")),
             ("RUNE", Path.Combine(publicDocs, "Steam", "RUNE", appId, "achievements.json")),
             ("CODEX", Path.Combine(publicDocs, "Steam", "CODEX", appId, "achievements.json")),
             ("EMPRESS", Path.Combine(appData, "EMPRESS", appId, "remote", "achievements.json")),
+            ("EMPRESS", Path.Combine(appData, "EMPRESS", appId, "remote", appId, "achievements.json")),
             ("EMPRESS", Path.Combine(publicDocs, "EMPRESS", appId, "remote", "achievements.json")),
+            ("EMPRESS", Path.Combine(publicDocs, "EMPRESS", appId, "remote", appId, "achievements.json")),
+            ("SmartSteamEmu", Path.Combine(appData, "SmartSteamEmu", appId, "stats.bin")),
         };
 
         // Nemirtingas stores under %APPDATA%\NemirtingasSteamEmu\<User>\<AppId>\achievements.json
@@ -434,7 +543,7 @@ internal static class AchievementService
             {
                 foreach (var userSub in Directory.EnumerateDirectories(nemDir))
                 {
-                    jsonCandidates.Add(("Nemirtingas", Path.Combine(userSub, appId, "achievements.json")));
+                    candidates.Add(("Nemirtingas", Path.Combine(userSub, appId, "achievements.json")));
                 }
             }
             catch
@@ -445,37 +554,49 @@ internal static class AchievementService
 
         if (!string.IsNullOrWhiteSpace(installDir))
         {
-            jsonCandidates.Add(("Local SteamEmu", Path.Combine(installDir, "achievements.json")));
-            jsonCandidates.Add(("Local SteamEmu", Path.Combine(installDir, "SteamData", "achievements.json")));
+            candidates.Add(("Local SteamEmu", Path.Combine(installDir, "achievements.json")));
+            candidates.Add(("Local SteamEmu", Path.Combine(installDir, "SteamData", "achievements.json")));
         }
 
-        foreach (var (source, path) in jsonCandidates)
+        // Check INI / DAT / CFG formats (RUNE, CODEX, Goldberg legacy, SKIDROW, RLD!/3DM, Hoodlum, CreamAPI)
+        candidates.Add(("RUNE", Path.Combine(publicDocs, "Steam", "RUNE", appId, "achievements.ini")));
+        candidates.Add(("CODEX", Path.Combine(publicDocs, "Steam", "CODEX", appId, "achievements.ini")));
+        candidates.Add(("CODEX", Path.Combine(appData, "Steam", "CODEX", appId, "achievements.ini")));
+        candidates.Add(("GSE Fork", Path.Combine(appData, "GSE Saves", appId, "achievements.ini")));
+        candidates.Add(("Goldberg SteamEmu", Path.Combine(appData, "Goldberg SteamEmu Saves", appId, "achievements.ini")));
+        candidates.Add(("SKIDROW", Path.Combine(localAppData, "SKIDROW", appId, "achieve.dat")));
+        candidates.Add(("SKIDROW", Path.Combine(docs, "SKIDROW", appId, "achieve.dat")));
+
+        var programDataSteam = Path.Combine(programData, "Steam");
+        if (Directory.Exists(programDataSteam))
         {
-            if (File.Exists(path))
+            try
             {
-                var parsed = ParseSteamEmuAchievementsJson(path);
-                if (parsed is not null)
+                foreach (var userSub in Directory.EnumerateDirectories(programDataSteam))
                 {
-                    return (source, parsed);
+                    candidates.Add(("RLD!/3DM", Path.Combine(userSub, appId, "stats", "achievements.ini")));
                 }
+            }
+            catch
+            {
+                // Ignore IO errors.
             }
         }
 
-        // Check INI format used by RUNE / CODEX / Goldberg legacy
-        var iniCandidates = new List<(string Source, string Path)>
+        if (!string.IsNullOrWhiteSpace(installDir))
         {
-            ("RUNE", Path.Combine(publicDocs, "Steam", "RUNE", appId, "achievements.ini")),
-            ("CODEX", Path.Combine(publicDocs, "Steam", "CODEX", appId, "achievements.ini")),
-            ("GSE Fork", Path.Combine(appData, "GSE Saves", appId, "achievements.ini")),
-            ("Goldberg SteamEmu", Path.Combine(appData, "Goldberg SteamEmu Saves", appId, "achievements.ini")),
-        };
+            candidates.Add(("Hoodlum/SteamEmu", Path.Combine(installDir, "SteamEmu", "UserStats", "achiev.ini")));
+            candidates.Add(("Hoodlum/SteamEmu", Path.Combine(installDir, "SteamEmu", "stats.ini")));
+            candidates.Add(("Hoodlum", Path.Combine(installDir, "Profile", "VALVE", "Stats", "Achievements.Bin")));
+            candidates.Add(("CreamAPI", Path.Combine(installDir, "stats", "CreamAPI.Achievements.cfg")));
+        }
 
-        foreach (var (source, path) in iniCandidates)
+        foreach (var (source, path) in candidates)
         {
             if (File.Exists(path))
             {
-                var parsed = ParseSteamEmuAchievementsIni(path);
-                if (parsed.Count > 0)
+                var parsed = ParseUnlockFile(path, schemaItems);
+                if (parsed is { Count: > 0 })
                 {
                     return (source, parsed);
                 }
@@ -485,7 +606,31 @@ internal static class AchievementService
         return null;
     }
 
-    private static Dictionary<string, (bool Unlocked, long? UnlockedUnix)>? ParseSteamEmuAchievementsJson(string path)
+    public static Dictionary<string, AchievementUnlockState>? ParseUnlockFile(
+        string path,
+        IReadOnlyList<AchievementItem>? schemaItems = null)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            return null;
+        }
+
+        var fileName = Path.GetFileName(path);
+        if (fileName.Equals("stats.bin", StringComparison.OrdinalIgnoreCase))
+        {
+            return ParseSmartSteamEmuStatsBin(path, schemaItems);
+        }
+
+        if (fileName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        {
+            return ParseSteamEmuAchievementsJson(path);
+        }
+
+        var iniParsed = ParseSteamEmuAchievementsIni(path);
+        return iniParsed.Count > 0 ? iniParsed : null;
+    }
+
+    private static Dictionary<string, AchievementUnlockState>? ParseSteamEmuAchievementsJson(string path)
     {
         try
         {
@@ -501,7 +646,7 @@ internal static class AchievementService
                 return null;
             }
 
-            var result = new Dictionary<string, (bool Unlocked, long? UnlockedUnix)>(StringComparer.OrdinalIgnoreCase);
+            var result = new Dictionary<string, AchievementUnlockState>(StringComparer.OrdinalIgnoreCase);
             foreach (var (key, state) in map)
             {
                 if (string.IsNullOrWhiteSpace(key) || state is null)
@@ -509,9 +654,14 @@ internal static class AchievementService
                     continue;
                 }
 
-                bool unlocked = state.Earned || state.Achieved || state.Unlocked;
+                int curProgress = Math.Max(state.CurProgress, Math.Max(state.CurProgressSnake, state.Progress));
+                int maxProgress = Math.Max(state.MaxProgress, state.MaxProgressSnake);
+                bool unlocked = state.Earned
+                    || state.Achieved
+                    || state.Unlocked
+                    || (maxProgress > 0 && curProgress > 0 && curProgress >= maxProgress);
                 long ts = state.EarnedTime > 0 ? state.EarnedTime : state.UnlockTime;
-                result[key] = (unlocked, ts > 0 ? ts : null);
+                result[key] = new AchievementUnlockState(unlocked, ts > 0 ? ts : null, curProgress, maxProgress);
             }
 
             return result;
@@ -522,21 +672,129 @@ internal static class AchievementService
         }
     }
 
-    private static Dictionary<string, (bool Unlocked, long? UnlockedUnix)> ParseSteamEmuAchievementsIni(string path)
+    private static Dictionary<string, AchievementUnlockState>? ParseSmartSteamEmuStatsBin(
+        string path,
+        IReadOnlyList<AchievementItem>? schemaItems)
     {
-        var result = new Dictionary<string, (bool Unlocked, long? UnlockedUnix)>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            var bytes = File.ReadAllBytes(path);
+            if (bytes.Length < 4)
+            {
+                return null;
+            }
+
+            int expectedCount = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(0, 4));
+            if (expectedCount <= 0 || bytes.Length < 4 + (expectedCount * 24))
+            {
+                return null;
+            }
+
+            Dictionary<uint, string>? crcToId = null;
+            if (schemaItems is { Count: > 0 })
+            {
+                crcToId = new Dictionary<uint, string>(schemaItems.Count);
+                foreach (var item in schemaItems)
+                {
+                    if (!string.IsNullOrWhiteSpace(item.Id))
+                    {
+                        crcToId[ComputeCrc32(item.Id)] = item.Id;
+                    }
+                }
+            }
+
+            var result = new Dictionary<string, AchievementUnlockState>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < expectedCount; i++)
+            {
+                var rec = bytes.AsSpan(4 + (i * 24), 24);
+                uint crc = BinaryPrimitives.ReadUInt32LittleEndian(rec[..4]);
+                int unlockTime = BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(8, 4));
+                int value = BinaryPrimitives.ReadInt32LittleEndian(rec.Slice(20, 4));
+
+                // Value > 1 is an integer stat, not a boolean achievement unlock.
+                if (value is not (0 or 1))
+                {
+                    continue;
+                }
+
+                string id = crcToId is not null && crcToId.TryGetValue(crc, out var matchedId)
+                    ? matchedId
+                    : $"crc32:{crc:x8}";
+
+                bool unlocked = value == 1;
+                long? ts = unlocked && unlockTime > 0 ? unlockTime : null;
+                result[id] = new AchievementUnlockState(unlocked, ts);
+            }
+
+            return result;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static readonly uint[] Crc32Table = BuildCrc32Table();
+
+    private static uint[] BuildCrc32Table()
+    {
+        var table = new uint[256];
+        for (uint i = 0; i < 256; i++)
+        {
+            uint c = i;
+            for (int k = 0; k < 8; k++)
+            {
+                c = (c & 1) != 0 ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+            }
+            table[i] = c;
+        }
+        return table;
+    }
+
+    private static uint ComputeCrc32(string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        uint crc = 0xFFFFFFFFu;
+        foreach (byte b in bytes)
+        {
+            crc = Crc32Table[(crc ^ b) & 0xFF] ^ (crc >> 8);
+        }
+        return crc ^ 0xFFFFFFFFu;
+    }
+
+    private static Dictionary<string, AchievementUnlockState> ParseSteamEmuAchievementsIni(string path)
+    {
+        var result = new Dictionary<string, AchievementUnlockState>(StringComparer.OrdinalIgnoreCase);
+        var threeDmStates = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var threeDmTimes = new Dictionary<string, long?>(StringComparer.OrdinalIgnoreCase);
+        var hoodlumAchieved = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        var hoodlumTimes = new Dictionary<string, long?>(StringComparer.OrdinalIgnoreCase);
+
         try
         {
             string? currentSection = null;
             bool currentUnlocked = false;
             long? currentTime = null;
+            int currentProgress = 0;
+            int currentMaxProgress = 0;
+
+            static bool IsIgnoredHeaderSection(string section) =>
+                section.Equals("SteamAchievements", StringComparison.OrdinalIgnoreCase)
+                || section.Equals("Steam64", StringComparison.OrdinalIgnoreCase)
+                || section.Equals("Steam", StringComparison.OrdinalIgnoreCase)
+                || section.Equals("ACHIEVE_DATA", StringComparison.OrdinalIgnoreCase)
+                || section.Equals("State", StringComparison.OrdinalIgnoreCase)
+                || section.Equals("Time", StringComparison.OrdinalIgnoreCase)
+                || section.Equals("Achievements", StringComparison.OrdinalIgnoreCase)
+                || section.Equals("AchievementsUnlockTimes", StringComparison.OrdinalIgnoreCase);
 
             void Flush()
             {
-                if (!string.IsNullOrWhiteSpace(currentSection)
-                    && !currentSection.Equals("SteamAchievements", StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrWhiteSpace(currentSection) && !IsIgnoredHeaderSection(currentSection))
                 {
-                    result[currentSection] = (currentUnlocked, currentTime);
+                    bool unlocked = currentUnlocked
+                        || (currentMaxProgress > 0 && currentProgress > 0 && currentProgress >= currentMaxProgress);
+                    result[currentSection] = new AchievementUnlockState(unlocked, currentTime, currentProgress, currentMaxProgress);
                 }
             }
 
@@ -554,6 +812,8 @@ internal static class AchievementService
                     currentSection = line[1..^1].Trim();
                     currentUnlocked = false;
                     currentTime = null;
+                    currentProgress = 0;
+                    currentMaxProgress = 0;
                     continue;
                 }
 
@@ -564,24 +824,97 @@ internal static class AchievementService
                 }
 
                 var key = line[..eq].Trim();
-                var val = line[(eq + 1)..].Trim();
+                var val = line[(eq + 1)..].Trim().Trim('"');
+
+                if (string.Equals(currentSection, "State", StringComparison.OrdinalIgnoreCase))
+                {
+                    // 3DM format: [State] <api_name>=0101
+                    threeDmStates[key] = val == "0101" || ParseIniBoolOrHex(val);
+                    continue;
+                }
+
+                if (string.Equals(currentSection, "Time", StringComparison.OrdinalIgnoreCase))
+                {
+                    // 3DM format: [Time] <api_name>=<8-char LE hex>
+                    threeDmTimes[key] = ParseIniTimestamp(val);
+                    continue;
+                }
+
+                if (string.Equals(currentSection, "Achievements", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Hoodlum / DARKSiDERS: [Achievements] <api_name>=1
+                    hoodlumAchieved[key] = ParseIniBoolOrHex(val);
+                    continue;
+                }
+
+                if (string.Equals(currentSection, "AchievementsUnlockTimes", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Hoodlum / DARKSiDERS: [AchievementsUnlockTimes] <api_name>=<unix>
+                    hoodlumTimes[key] = ParseIniTimestamp(val);
+                    continue;
+                }
+
+                if (string.Equals(currentSection, "ACHIEVE_DATA", StringComparison.OrdinalIgnoreCase))
+                {
+                    // SKIDROW flat [ACHIEVE_DATA] <api_name>=1
+                    if (!key.Equals("Achieved", StringComparison.OrdinalIgnoreCase)
+                        && !key.Equals("Unlocked", StringComparison.OrdinalIgnoreCase)
+                        && !key.Equals("State", StringComparison.OrdinalIgnoreCase)
+                        && !key.Equals("UnlockTime", StringComparison.OrdinalIgnoreCase)
+                        && !key.Equals("Time", StringComparison.OrdinalIgnoreCase))
+                    {
+                        result[key] = new AchievementUnlockState(ParseIniBoolOrHex(val), null);
+                        continue;
+                    }
+                }
 
                 if (key.Equals("Achieved", StringComparison.OrdinalIgnoreCase)
-                    || key.Equals("Unlocked", StringComparison.OrdinalIgnoreCase))
+                    || key.Equals("Unlocked", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("State", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("HaveAchieved", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("earned", StringComparison.OrdinalIgnoreCase))
                 {
-                    currentUnlocked = val == "1" || val.Equals("true", StringComparison.OrdinalIgnoreCase);
+                    currentUnlocked = ParseIniBoolOrHex(val);
+                }
+                else if (key.Equals("CurProgress", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("progress", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (TryParseIniIntOrHexLe(val, out int p))
+                    {
+                        currentProgress = p;
+                    }
+                }
+                else if (key.Equals("MaxProgress", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("max_progress", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (TryParseIniIntOrHexLe(val, out int mp))
+                    {
+                        currentMaxProgress = mp;
+                    }
                 }
                 else if (key.Equals("UnlockTime", StringComparison.OrdinalIgnoreCase)
-                    || key.Equals("Time", StringComparison.OrdinalIgnoreCase))
+                    || key.Equals("Time", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("HaveAchievedTime", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("HaveHaveAchievedTime", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("earned_time", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (long.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out long unix) && unix > 0)
-                    {
-                        currentTime = unix;
-                    }
+                    currentTime = ParseIniTimestamp(val);
                 }
             }
 
             Flush();
+
+            foreach (var (id, unlocked) in threeDmStates)
+            {
+                threeDmTimes.TryGetValue(id, out var ts);
+                result[id] = new AchievementUnlockState(unlocked, unlocked ? ts : null);
+            }
+
+            foreach (var (id, unlocked) in hoodlumAchieved)
+            {
+                hoodlumTimes.TryGetValue(id, out var ts);
+                result[id] = new AchievementUnlockState(unlocked, unlocked ? ts : null);
+            }
         }
         catch
         {
@@ -589,6 +922,78 @@ internal static class AchievementService
         }
 
         return result;
+    }
+
+    private static bool ParseIniBoolOrHex(string val)
+    {
+        if (val == "1" || val.Equals("true", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return TryParseHexLeUInt32(val, out uint u) && u == 1;
+    }
+
+    private static bool TryParseIniIntOrHexLe(string val, out int parsed)
+    {
+        if (TryParseHexLeUInt32(val, out uint hexVal) && hexVal <= int.MaxValue)
+        {
+            parsed = (int)hexVal;
+            return true;
+        }
+
+        return int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed) && parsed >= 0;
+    }
+
+    private static long? ParseIniTimestamp(string val)
+    {
+        if (string.IsNullOrWhiteSpace(val))
+        {
+            return null;
+        }
+
+        if (TryParseHexLeUInt32(val, out uint hexUnix))
+        {
+            return hexUnix > 0 ? hexUnix : null;
+        }
+
+        if (long.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out long unix) && unix > 0)
+        {
+            // CreamAPI 7-digit unlocktime represents seconds/1000
+            if (unix is >= 1_000_000L and < 10_000_000L)
+            {
+                unix *= 1000L;
+            }
+            else if (unix >= 100_000_000_000L)
+            {
+                unix /= 1000L;
+            }
+
+            return unix;
+        }
+
+        return null;
+    }
+
+    private static bool TryParseHexLeUInt32(string val, out uint result)
+    {
+        result = 0;
+        if (val.Length != 8)
+        {
+            return false;
+        }
+
+        Span<byte> bytes = stackalloc byte[4];
+        for (int i = 0; i < 4; i++)
+        {
+            if (!byte.TryParse(val.AsSpan(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out bytes[i]))
+            {
+                return false;
+            }
+        }
+
+        result = BinaryPrimitives.ReadUInt32LittleEndian(bytes);
+        return true;
     }
 
     private static List<AchievementItem>? LoadSchemaFromSteamSettings(string installDir)
@@ -775,6 +1180,16 @@ internal static class AchievementService
             return null;
         }
 
+        return TryLoadSteamLocalBinaryFile(userStatsFile, steamRoot, appId, preloadedSchema);
+    }
+
+    private static GameAchievementSnapshot? TryLoadSteamLocalBinaryFile(
+        string userStatsFile,
+        string steamRoot,
+        string appId,
+        List<AchievementItem>? preloadedSchema)
+    {
+        var statsDir = Path.Combine(steamRoot, "appcache", "stats");
         var schemaPath = Path.Combine(statsDir, $"UserGameStatsSchema_{appId}.bin");
         var schemaRoot = File.Exists(schemaPath) ? BinaryVdfReader.ParseFile(schemaPath) : null;
         var userRoot = BinaryVdfReader.ParseFile(userStatsFile);
@@ -825,7 +1240,7 @@ internal static class AchievementService
 
     private static List<AchievementItem> MergeSchemaAndUnlocks(
         List<AchievementItem>? schemaItems,
-        Dictionary<string, (bool Unlocked, long? UnlockedUnix)> unlocks)
+        Dictionary<string, AchievementUnlockState> unlocks)
     {
         var result = new List<AchievementItem>();
         var matchedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -845,6 +1260,8 @@ internal static class AchievementService
                     IconPath = schema.IconPath,
                     Unlocked = state.Unlocked,
                     UnlockedUnix = state.UnlockedUnix,
+                    Progress = state.Progress,
+                    MaxProgress = state.MaxProgress,
                 });
             }
         }
@@ -863,6 +1280,8 @@ internal static class AchievementService
                 Description = string.Empty,
                 Unlocked = state.Unlocked,
                 UnlockedUnix = state.UnlockedUnix,
+                Progress = state.Progress,
+                MaxProgress = state.MaxProgress,
             });
         }
 
