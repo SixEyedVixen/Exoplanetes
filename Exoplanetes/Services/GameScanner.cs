@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using Exoplanetes.Helpers;
 using Exoplanetes.Models;
@@ -6,26 +7,64 @@ namespace Exoplanetes.Services;
 
 internal static class GameScanner
 {
-    public static IReadOnlyList<GameEntry> ScanUnfiltered(SettingsManager settings)
+    public static IReadOnlyList<GameEntry> ScanUnfiltered(SettingsManager settings, Action? onThumbnailsUpdated = null)
     {
-        var results = new List<GameEntry>();
+        var tasks = new List<Task<IReadOnlyList<GameEntry>>>(6);
 
         if (settings.ScanSteam)
         {
-            results.AddRange(SteamScanner.Scan());
+            tasks.Add(Task.Run(() => SteamScanner.Scan(onThumbnailsUpdated)));
         }
 
         if (settings.ScanEpic)
         {
-            results.AddRange(EpicScanner.Scan());
+            tasks.Add(Task.Run(EpicScanner.Scan));
+        }
+
+        if (settings.ScanGog)
+        {
+            tasks.Add(Task.Run(GogScanner.Scan));
+        }
+
+        if (settings.ScanXbox)
+        {
+            tasks.Add(Task.Run(XboxScanner.Scan));
         }
 
         if (settings.ScanLocalFolders)
         {
-            results.AddRange(LocalFolderScanner.Scan(
-                settings.LocalFolders,
-                settings.ScanDepth,
-                settings.IncludeShortcuts));
+            var localFolders = settings.LocalFolders;
+            var scanDepth = settings.ScanDepth;
+            var includeShortcuts = settings.IncludeShortcuts;
+            tasks.Add(Task.Run(() => LocalFolderScanner.Scan(localFolders, scanDepth, includeShortcuts)));
+        }
+
+        tasks.Add(Task.Run(ManualGamesStore.Scan));
+
+        IReadOnlyList<GameEntry>[] batches;
+        if (tasks.Count == 0)
+        {
+            return [];
+        }
+        else if (tasks.Count == 1)
+        {
+            batches = [tasks[0].GetAwaiter().GetResult()];
+        }
+        else
+        {
+            batches = Task.WhenAll(tasks).GetAwaiter().GetResult();
+        }
+
+        int totalCount = 0;
+        foreach (var batch in batches)
+        {
+            totalCount += batch.Count;
+        }
+
+        var results = new List<GameEntry>(totalCount);
+        foreach (var batch in batches)
+        {
+            results.AddRange(batch);
         }
 
         var history = LaunchHistory.Read();
@@ -45,9 +84,9 @@ internal static class GameScanner
         return results;
     }
 
-    public static IReadOnlyList<GameEntry> ScanAll(SettingsManager settings)
+    public static IReadOnlyList<GameEntry> ScanAll(SettingsManager settings, Action? onThumbnailsUpdated = null)
     {
-        var raw = ScanUnfiltered(settings);
+        var raw = ScanUnfiltered(settings, onThumbnailsUpdated);
         var overrides = GameOverridesStore.Read();
         var results = new List<GameEntry>(raw.Count);
 
@@ -68,10 +107,17 @@ internal static class GameScanner
                     ? ov.CustomIconPath.Trim()
                     : game.IconPath;
 
+                var effectiveArgs = !string.IsNullOrWhiteSpace(ov.LaunchArguments)
+                    ? ov.LaunchArguments.Trim()
+                    : game.LaunchArguments;
+
                 results.Add(game with
                 {
                     Title = effectiveTitle,
                     IconPath = effectiveIconPath,
+                    IsPinned = ov.Pinned,
+                    LaunchArguments = effectiveArgs,
+                    RunAsAdmin = ov.RunAsAdmin,
                 });
             }
             else
@@ -81,31 +127,59 @@ internal static class GameScanner
         }
 
         return results
-            .OrderByDescending(g => g.LastPlayedUnix ?? 0)
+            .OrderByDescending(g => g.IsPinned)
+            .ThenByDescending(g => g.LastPlayedUnix ?? 0)
             .ThenBy(g => g.Title, StringComparer.OrdinalIgnoreCase)
             .ThenBy(g => g.Store)
             .ToList();
     }
 
-    public static (bool Ok, string? Error) Launch(GameEntry game)
+    public static (bool Ok, string? Error, long RecordedUnix) Launch(GameEntry game)
     {
         try
         {
-            if (!Directory.Exists(game.InstallDir))
+            if (!string.IsNullOrEmpty(game.InstallDir) && !Directory.Exists(game.InstallDir))
             {
-                return (false, $"Install folder not found: {game.InstallDir}");
+                return (false, $"Install folder not found: {game.InstallDir}", 0);
             }
 
-            if (game.Store == StoreKind.Local && !File.Exists(game.LaunchTarget))
+            bool isFileTarget = game.Store is StoreKind.Local or StoreKind.Manual or StoreKind.Gog;
+            if (isFileTarget && !File.Exists(game.LaunchTarget))
             {
-                return (false, $"Game executable or shortcut not found: {game.LaunchTarget}");
+                return (false, $"Game executable or shortcut not found: {game.LaunchTarget}", 0);
             }
+
+            var target = game.LaunchTarget;
+            var args = game.LaunchArguments?.Trim();
 
             var psi = new ProcessStartInfo
             {
-                FileName = game.LaunchTarget,
                 UseShellExecute = true,
             };
+
+            if (isFileTarget)
+            {
+                psi.FileName = target;
+                if (!string.IsNullOrEmpty(args))
+                {
+                    psi.Arguments = args;
+                }
+
+                if (game.RunAsAdmin)
+                {
+                    psi.Verb = "runas";
+                }
+            }
+            else if (game.Store == StoreKind.Steam && !string.IsNullOrEmpty(args))
+            {
+                // Steam supports passing launch arguments via steam://run/{id}//{encodedArgs}
+                var appId = game.SourceId;
+                psi.FileName = $"steam://run/{appId}//{Uri.EscapeDataString(args)}";
+            }
+            else
+            {
+                psi.FileName = target;
+            }
 
             if (!string.IsNullOrEmpty(game.WorkingDir) && Directory.Exists(game.WorkingDir))
             {
@@ -113,12 +187,16 @@ internal static class GameScanner
             }
 
             Process.Start(psi);
-            LaunchHistory.Record(game);
-            return (true, null);
+            var recorded = LaunchHistory.Record(game);
+            return (true, null, recorded);
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            return (false, "Administrator elevation (UAC) was cancelled.", 0);
         }
         catch (Exception ex)
         {
-            return (false, ex.Message);
+            return (false, ex.Message, 0);
         }
     }
 
@@ -126,7 +204,7 @@ internal static class GameScanner
     {
         try
         {
-            if (Directory.Exists(game.InstallDir))
+            if (!string.IsNullOrEmpty(game.InstallDir) && Directory.Exists(game.InstallDir))
             {
                 Process.Start(new ProcessStartInfo
                 {

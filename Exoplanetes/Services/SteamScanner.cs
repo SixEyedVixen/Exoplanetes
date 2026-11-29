@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Globalization;
 using Exoplanetes.Models;
 using Microsoft.Win32;
@@ -12,7 +14,10 @@ internal static class SteamScanner
         228980, // Steamworks Common Redistributables
     ];
 
-    public static IReadOnlyList<GameEntry> Scan()
+    private static readonly ConcurrentDictionary<uint, byte> PendingThumbnails = new();
+    private static readonly SemaphoreSlim ThumbnailGate = new(2, 2);
+
+    public static IReadOnlyList<GameEntry> Scan(Action? onThumbnailsUpdated = null)
     {
         var steamRoot = FindSteamRoot();
         if (string.IsNullOrEmpty(steamRoot) || !Directory.Exists(steamRoot))
@@ -24,6 +29,7 @@ internal static class SteamScanner
         var libraries = GetLibraryPaths(steamRoot);
         var games = new List<GameEntry>();
         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        List<(uint AppId, string SourcePath, string CachedPath)>? missingThumbnails = null;
 
         foreach (var libraryPath in libraries)
         {
@@ -56,13 +62,16 @@ internal static class SteamScanner
                     var installDirName = appState.GetString("installdir");
                     var stateFlagsStr = appState.GetString("StateFlags");
 
-                    if (!uint.TryParse(appIdStr, out uint appId) || appId == 0 || ExcludedAppIds.Contains(appId))
+                    if (!uint.TryParse(appIdStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out uint appId)
+                        || appId == 0
+                        || ExcludedAppIds.Contains(appId))
                     {
                         continue;
                     }
 
                     // Bit 2 (4) indicates FullyInstalled.
-                    if (int.TryParse(stateFlagsStr, out int flags) && (flags & 4) == 0)
+                    if (int.TryParse(stateFlagsStr, NumberStyles.Integer, CultureInfo.InvariantCulture, out int flags)
+                        && (flags & 4) == 0)
                     {
                         continue;
                     }
@@ -88,6 +97,8 @@ internal static class SteamScanner
                     var title = string.IsNullOrWhiteSpace(name) ? $"Steam App {appId}" : name.Trim();
                     activity.TryGetValue(appId, out var played);
 
+                    var iconPath = FindSteamIconFast(steamRoot, appId, installDir, ref missingThumbnails);
+
                     games.Add(new GameEntry(
                         Store: StoreKind.Steam,
                         SourceId: appIdStr!,
@@ -95,7 +106,7 @@ internal static class SteamScanner
                         InstallDir: installDir,
                         LaunchTarget: $"steam://rungameid/{appId}",
                         WorkingDir: installDir,
-                        IconPath: FindSteamIcon(steamRoot, appId, installDir),
+                        IconPath: iconPath,
                         HeroPath: FindSteamHero(steamRoot, appId),
                         LastPlayedUnix: played.LastPlayed,
                         PlaytimeMinutes: played.PlaytimeMinutes));
@@ -105,6 +116,11 @@ internal static class SteamScanner
                     // Skip malformed manifests without failing the rest of the library.
                 }
             }
+        }
+
+        if (missingThumbnails is { Count: > 0 })
+        {
+            QueueBackgroundThumbnails(missingThumbnails, onThumbnailsUpdated);
         }
 
         return games;
@@ -179,48 +195,29 @@ internal static class SteamScanner
             return result;
         }
 
-        foreach (var accountDir in Directory.EnumerateDirectories(userDataDir))
+        try
         {
-            var localConfigPath = Path.Combine(accountDir, "config", "localconfig.vdf");
-            if (!File.Exists(localConfigPath))
+            foreach (var accountDir in Directory.EnumerateDirectories(userDataDir))
             {
-                continue;
-            }
-
-            try
-            {
-                var vdf = VdfNode.Parse(File.ReadAllText(localConfigPath));
-                var apps = vdf.GetNode("UserLocalConfigStore", "Software", "Valve", "Steam", "apps")
-                    ?? vdf.GetNode("Software", "Valve", "Steam", "apps");
-                if (apps is null)
+                var localConfigPath = Path.Combine(accountDir, "config", "localconfig.vdf");
+                if (!File.Exists(localConfigPath))
                 {
                     continue;
                 }
 
-                foreach (var (idStr, appNode) in apps.Children)
+                try
                 {
-                    if (!uint.TryParse(idStr, out uint appId) || !appNode.IsObject)
-                    {
-                        continue;
-                    }
-
-                    long? lastPlayed = long.TryParse(appNode.GetString("LastPlayed"), out var lp) && lp > 0 ? lp : null;
-                    long? playtime = long.TryParse(appNode.GetString("Playtime"), out var pt) && pt > 0 ? pt : null;
-                    if (lastPlayed is null && playtime is null)
-                    {
-                        continue;
-                    }
-
-                    if (!result.TryGetValue(appId, out var existing) || (lastPlayed ?? 0) >= (existing.LastPlayed ?? 0))
-                    {
-                        result[appId] = (lastPlayed, playtime);
-                    }
+                    VdfNode.ReadSteamAppsActivity(localConfigPath, result);
+                }
+                catch
+                {
+                    // Ignore corrupt user config files.
                 }
             }
-            catch
-            {
-                // Ignore corrupt user config files.
-            }
+        }
+        catch
+        {
+            // Ignore unreadable userdata folder.
         }
 
         return result;
@@ -265,11 +262,110 @@ internal static class SteamScanner
         ?? FindLibraryArt(steamRoot, appId, "header.jpg")
         ?? FindLibraryArt(steamRoot, appId, "library_600x900.jpg");
 
-    private static string? FindSteamIcon(string steamRoot, uint appId, string installDir)
+    private static string? FindSteamIconFast(
+        string steamRoot,
+        uint appId,
+        string installDir,
+        ref List<(uint AppId, string SourcePath, string CachedPath)>? missingThumbnails)
     {
-        return FindSquareCachedIcon(steamRoot, appId)
-            ?? FindPrimaryExeInDir(installDir)
-            ?? EnsureSquareCachedThumbnail(steamRoot, appId);
+        var direct = FindSquareCachedIcon(steamRoot, appId)
+            ?? FindPrimaryExeInDir(installDir);
+        if (direct is not null)
+        {
+            return direct;
+        }
+
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrEmpty(localAppData))
+        {
+            return null;
+        }
+
+        var sourcePath = FindLibraryArt(steamRoot, appId, "library_600x900.jpg")
+            ?? FindLibraryArt(steamRoot, appId, "library_capsule.jpg")
+            ?? FindLibraryArt(steamRoot, appId, "library_header.jpg")
+            ?? FindLibraryArt(steamRoot, appId, "header.jpg");
+
+        if (string.IsNullOrEmpty(sourcePath))
+        {
+            return null;
+        }
+
+        var cachedPath = Path.Combine(
+            localAppData,
+            "Exoplanetes",
+            "icons",
+            $"{appId.ToString(CultureInfo.InvariantCulture)}.png");
+
+        try
+        {
+            if (File.Exists(cachedPath) && File.GetLastWriteTimeUtc(cachedPath) >= File.GetLastWriteTimeUtc(sourcePath))
+            {
+                return cachedPath;
+            }
+        }
+        catch
+        {
+            // Fall through to queue regeneration.
+        }
+
+        missingThumbnails ??= [];
+        missingThumbnails.Add((appId, sourcePath, cachedPath));
+        return null;
+    }
+
+    private static void QueueBackgroundThumbnails(
+        List<(uint AppId, string SourcePath, string CachedPath)> jobs,
+        Action? onThumbnailsUpdated)
+    {
+        var toRun = new List<(uint AppId, string SourcePath, string CachedPath)>(jobs.Count);
+        foreach (var job in jobs)
+        {
+            if (PendingThumbnails.TryAdd(job.AppId, 0))
+            {
+                toRun.Add(job);
+            }
+        }
+
+        if (toRun.Count == 0)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            int generated = 0;
+            try
+            {
+                var tasks = toRun.Select(async job =>
+                {
+                    await ThumbnailGate.WaitAsync().ConfigureAwait(false);
+                    try
+                    {
+                        if (await GenerateSquareThumbnailAsync(job.SourcePath, job.CachedPath).ConfigureAwait(false))
+                        {
+                            Interlocked.Increment(ref generated);
+                        }
+                    }
+                    finally
+                    {
+                        PendingThumbnails.TryRemove(job.AppId, out _);
+                        ThumbnailGate.Release();
+                    }
+                });
+
+                await Task.WhenAll(tasks).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Background icon caching is best-effort.
+            }
+
+            if (generated > 0)
+            {
+                onThumbnailsUpdated?.Invoke();
+            }
+        });
     }
 
     private static string? FindSquareCachedIcon(string steamRoot, uint appId)
@@ -297,7 +393,7 @@ internal static class SteamScanner
 
             foreach (var candidate in candidates)
             {
-                if (candidate.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) || IsSquareImageFile(candidate))
+                if (candidate.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) || IsSquareImageFileFast(candidate))
                 {
                     return candidate;
                 }
@@ -353,13 +449,38 @@ internal static class SteamScanner
         return 2;
     }
 
-    private static bool IsSquareImageFile(string path)
+    /// <summary>
+    /// Reads image dimensions directly from PNG or JPEG headers without initializing WinRT WIC decoders.
+    /// </summary>
+    private static bool IsSquareImageFileFast(string path)
     {
         try
         {
-            using var stream = File.OpenRead(path);
-            var decoder = BitmapDecoder.CreateAsync(stream.AsRandomAccessStream()).AsTask().GetAwaiter().GetResult();
-            return decoder.PixelWidth > 0 && decoder.PixelWidth == decoder.PixelHeight;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 64);
+            Span<byte> header = stackalloc byte[24];
+            int read = stream.Read(header);
+            if (read < 24)
+            {
+                return false;
+            }
+
+            // PNG signature: 89 50 4E 47 0D 0A 1A 0A, IHDR width at [16..20], height at [20..24]
+            if (header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47
+                && header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A && header[7] == 0x0A)
+            {
+                uint width = BinaryPrimitives.ReadUInt32BigEndian(header[16..20]);
+                uint height = BinaryPrimitives.ReadUInt32BigEndian(header[20..24]);
+                return width > 0 && width == height;
+            }
+
+            // JPEG signature: FF D8
+            if (header[0] == 0xFF && header[1] == 0xD8)
+            {
+                stream.Position = 2;
+                return TryReadJpegDimensions(stream, out int width, out int height) && width > 0 && width == height;
+            }
+
+            return false;
         }
         catch
         {
@@ -367,45 +488,102 @@ internal static class SteamScanner
         }
     }
 
-    private static string? EnsureSquareCachedThumbnail(string steamRoot, uint appId)
+    private static bool TryReadJpegDimensions(Stream stream, out int width, out int height)
     {
-        var sourcePath = FindLibraryArt(steamRoot, appId, "library_600x900.jpg")
-            ?? FindLibraryArt(steamRoot, appId, "library_capsule.jpg")
-            ?? FindLibraryArt(steamRoot, appId, "library_header.jpg")
-            ?? FindLibraryArt(steamRoot, appId, "header.jpg");
+        width = 0;
+        height = 0;
+        Span<byte> buf = stackalloc byte[7];
 
-        if (string.IsNullOrEmpty(sourcePath))
+        while (true)
         {
-            return null;
-        }
-
-        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (string.IsNullOrEmpty(localAppData))
-        {
-            return null;
-        }
-
-        var iconsDir = Path.Combine(localAppData, "Exoplanetes", "icons");
-        var cachedPath = Path.Combine(iconsDir, $"{appId.ToString(CultureInfo.InvariantCulture)}.png");
-
-        try
-        {
-            if (File.Exists(cachedPath) && File.GetLastWriteTimeUtc(cachedPath) >= File.GetLastWriteTimeUtc(sourcePath))
+            int b = stream.ReadByte();
+            if (b < 0)
             {
-                return cachedPath;
+                return false;
             }
 
-            Directory.CreateDirectory(iconsDir);
-            var tmpPath = cachedPath + ".tmp";
+            if (b != 0xFF)
+            {
+                continue;
+            }
 
+            int marker;
+            do
+            {
+                marker = stream.ReadByte();
+                if (marker < 0)
+                {
+                    return false;
+                }
+            } while (marker == 0xFF);
+
+            // Standalone markers without length
+            if (marker == 0xD8 || marker == 0xD9 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7))
+            {
+                continue;
+            }
+
+            // Start of Scan (0xDA) means we passed all SOF headers
+            if (marker == 0xDA)
+            {
+                return false;
+            }
+
+            int lenHi = stream.ReadByte();
+            int lenLo = stream.ReadByte();
+            if (lenHi < 0 || lenLo < 0)
+            {
+                return false;
+            }
+
+            int segmentLength = (lenHi << 8) | lenLo;
+            if (segmentLength < 2)
+            {
+                return false;
+            }
+
+            // SOF markers: C0..CF except C4 (DHT), C8 (JPG), CC (DAC)
+            bool isSof = marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC;
+            if (isSof)
+            {
+                if (segmentLength < 7 || stream.Read(buf[..5]) < 5)
+                {
+                    return false;
+                }
+
+                height = BinaryPrimitives.ReadUInt16BigEndian(buf[1..3]);
+                width = BinaryPrimitives.ReadUInt16BigEndian(buf[3..5]);
+                return true;
+            }
+
+            long skip = segmentLength - 2;
+            if (stream.Position + skip > stream.Length)
+            {
+                return false;
+            }
+            stream.Position += skip;
+        }
+    }
+
+    private static async Task<bool> GenerateSquareThumbnailAsync(string sourcePath, string cachedPath)
+    {
+        try
+        {
+            var iconsDir = Path.GetDirectoryName(cachedPath);
+            if (!string.IsNullOrEmpty(iconsDir))
+            {
+                Directory.CreateDirectory(iconsDir);
+            }
+
+            var tmpPath = cachedPath + ".tmp";
             using (var inStream = File.OpenRead(sourcePath))
             {
-                var decoder = BitmapDecoder.CreateAsync(inStream.AsRandomAccessStream()).AsTask().GetAwaiter().GetResult();
+                var decoder = await BitmapDecoder.CreateAsync(inStream.AsRandomAccessStream()).AsTask().ConfigureAwait(false);
                 uint width = decoder.PixelWidth;
                 uint height = decoder.PixelHeight;
                 if (width == 0 || height == 0)
                 {
-                    return null;
+                    return false;
                 }
 
                 uint minSide = Math.Min(width, height);
@@ -428,16 +606,16 @@ internal static class SteamScanner
                     },
                 };
 
-                var pixelData = decoder.GetPixelDataAsync(
+                var pixelData = await decoder.GetPixelDataAsync(
                     BitmapPixelFormat.Bgra8,
                     BitmapAlphaMode.Premultiplied,
                     transform,
                     ExifOrientationMode.IgnoreExifOrientation,
-                    ColorManagementMode.DoNotColorManage).AsTask().GetAwaiter().GetResult();
+                    ColorManagementMode.DoNotColorManage).AsTask().ConfigureAwait(false);
 
                 using var outStream = File.Create(tmpPath);
-                var encoder = BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outStream.AsRandomAccessStream())
-                    .AsTask().GetAwaiter().GetResult();
+                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, outStream.AsRandomAccessStream())
+                    .AsTask().ConfigureAwait(false);
                 encoder.SetPixelData(
                     BitmapPixelFormat.Bgra8,
                     BitmapAlphaMode.Premultiplied,
@@ -446,15 +624,15 @@ internal static class SteamScanner
                     96,
                     96,
                     pixelData.DetachPixelData());
-                encoder.FlushAsync().AsTask().GetAwaiter().GetResult();
+                await encoder.FlushAsync().AsTask().ConfigureAwait(false);
             }
 
             File.Move(tmpPath, cachedPath, overwrite: true);
-            return cachedPath;
+            return true;
         }
         catch
         {
-            return null;
+            return false;
         }
     }
 

@@ -21,14 +21,14 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         _onParentChanged = onParentChanged;
 
         Icon = new IconInfo("\uE890");
-        Title = "Manage Hidden & Renamed Games";
-        Name = "Manage Hidden & Renamed Games";
-        PlaceholderText = "Search hidden, renamed, or custom-icon games...";
+        Title = "Manage Hidden, Pinned & Customized Games";
+        Name = "Manage Hidden & Customized Games";
+        PlaceholderText = "Search hidden, pinned, renamed, custom-icon, args, or admin games...";
 
         EmptyContent = new CommandItem(new GoBackFromOverridesCommand())
         {
             Title = "No hidden or customized games",
-            Subtitle = "Use 'Hide / Remove from Exoplanetes' or 'Edit / Configure Game...' on any game to customize it.",
+            Subtitle = "Use 'Hide / Remove', 'Pin Favorite', or 'Edit / Configure Game...' on any game to customize it.",
             Icon = new IconInfo("\uE890"),
         };
     }
@@ -95,36 +95,60 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
                 return hiddenCmp;
             }
 
+            var pinnedCmp = b.Override.Pinned.CompareTo(a.Override.Pinned);
+            if (pinnedCmp != 0)
+            {
+                return pinnedCmp;
+            }
+
             return string.Compare(a.DisplayTitle, b.DisplayTitle, StringComparison.OrdinalIgnoreCase);
         });
 
         var hiddenEntries = entries
             .Where(e => e.Override.Hidden)
-            .OrderBy(e => e.DisplayTitle, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(e => e.StoreLabel, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(e => e.DisplayTitle, StringComparer.OrdinalIgnoreCase)
             .Select(e => (e.HistoryKey, e.DisplayTitle, e.StoreLabel))
             .ToList();
 
-        var hasBulkRestore = hiddenEntries.Count > 1;
-        var items = new IListItem[filtered.Count + (hasBulkRestore ? 1 : 0)];
-        int offset = 0;
-        if (hasBulkRestore)
+        var bulkManageItems = entries
+            .OrderBy(e => e.StoreLabel, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(e => e.DisplayTitle, StringComparer.OrdinalIgnoreCase)
+            .Select(e => (e.HistoryKey, e.DisplayTitle, e.StoreLabel, e.Override.Hidden))
+            .ToList();
+
+        var items = new List<IListItem>(filtered.Count + 2);
+
+        if (entries.Count > 1)
         {
-            items[0] = new ListItem(new BulkRestoreChecklistPage(hiddenEntries, RefreshAll))
+            items.Add(new ListItem(new BulkRestoreManagePage(bulkManageItems, RefreshAll))
             {
-                Title = string.Format(CultureInfo.InvariantCulture, "Bulk Restore Hidden Games ({0})...", hiddenEntries.Count),
-                Subtitle = "Check multiple hidden items to restore them all at once",
-                Icon = new IconInfo("\uE73A"),
+                Title = string.Format(CultureInfo.InvariantCulture, "Bulk Restore / Reset Overrides ({0})...", entries.Count),
+                Subtitle = "Searchable, store-grouped multi-select to restore hidden games or reset overrides in batch",
+                Icon = new IconInfo("\uE762"),
+                Section = "Batch Actions",
                 Tags = [new Tag("Bulk")],
-            };
-            offset = 1;
+            });
         }
 
-        for (int i = 0; i < filtered.Count; i++)
+        if (hiddenEntries.Count > 1)
         {
-            items[i + offset] = BuildListItem(filtered[i], active.Count, hiddenEntries);
+            items.Add(new ListItem(new BulkRestoreChecklistPage(hiddenEntries, RefreshAll))
+            {
+                Title = string.Format(CultureInfo.InvariantCulture, "Bulk Restore Hidden Checkboxes ({0})...", hiddenEntries.Count),
+                Subtitle = "Tick checkboxes for multiple hidden games to restore them in one click",
+                Icon = new IconInfo("\uE73A"),
+                Section = "Batch Actions",
+                Tags = [new Tag("Checkboxes")],
+            });
         }
 
-        return items;
+        foreach (var entry in filtered)
+        {
+            items.Add(BuildListItem(entry, active.Count, hiddenEntries, bulkManageItems));
+        }
+
+        return [.. items];
     }
 
     private void RefreshAll()
@@ -160,7 +184,8 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
     private ListItem BuildListItem(
         OverrideViewItem entry,
         int totalOverridesCount,
-        List<(string HistoryKey, string DisplayTitle, string StoreLabel)> hiddenEntries)
+        List<(string HistoryKey, string DisplayTitle, string StoreLabel)> hiddenEntries,
+        List<(string HistoryKey, string DisplayTitle, string StoreLabel, bool IsHidden)> bulkManageItems)
     {
         var ov = entry.Override;
         var icon = ResolveIcon(ov, entry.LiveGame);
@@ -170,6 +195,10 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         {
             tags.Add(new Tag("Hidden"));
         }
+        if (ov.Pinned)
+        {
+            tags.Add(new Tag("Pinned"));
+        }
         if (!string.IsNullOrWhiteSpace(ov.CustomTitle))
         {
             tags.Add(new Tag("Renamed"));
@@ -178,16 +207,36 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         {
             tags.Add(new Tag("Custom Icon"));
         }
+        if (!string.IsNullOrWhiteSpace(ov.LaunchArguments))
+        {
+            tags.Add(new Tag("Args"));
+        }
+        if (ov.RunAsAdmin)
+        {
+            tags.Add(new Tag("Admin"));
+        }
 
         var subtitleParts = new List<string>();
         if (ov.Hidden)
         {
             subtitleParts.Add("Hidden");
         }
+        if (ov.Pinned)
+        {
+            subtitleParts.Add("Pinned");
+        }
         if (!string.IsNullOrWhiteSpace(ov.CustomTitle)
             && !string.Equals(entry.DisplayTitle, entry.OriginalTitle, StringComparison.Ordinal))
         {
             subtitleParts.Add(string.Format(CultureInfo.InvariantCulture, "Original: {0}", entry.OriginalTitle));
+        }
+        if (!string.IsNullOrWhiteSpace(ov.LaunchArguments))
+        {
+            subtitleParts.Add(string.Format(CultureInfo.InvariantCulture, "Args: {0}", ov.LaunchArguments));
+        }
+        if (ov.RunAsAdmin)
+        {
+            subtitleParts.Add("Run as Admin");
         }
         if (!string.IsNullOrWhiteSpace(ov.CustomIconPath))
         {
@@ -218,6 +267,11 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
 
         moreCommands.Add(new CommandContextItem(new ResetSingleOverrideCommand(entry.HistoryKey, entry.OriginalTitle, RefreshAll)));
 
+        if (totalOverridesCount > 1)
+        {
+            moreCommands.Add(new CommandContextItem(new BulkRestoreManagePage(bulkManageItems, RefreshAll)));
+        }
+
         if (hiddenEntries.Count > 1)
         {
             moreCommands.Add(new CommandContextItem(new BulkRestoreChecklistPage(hiddenEntries, RefreshAll)));
@@ -233,6 +287,7 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
             Title = entry.DisplayTitle,
             Subtitle = string.Join("  •  ", subtitleParts),
             Icon = icon,
+            Section = ov.Hidden ? "Hidden Games" : "Customized & Pinned Games",
             Tags = [.. tags],
             MoreCommands = [.. moreCommands],
         };
@@ -263,8 +318,11 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
                 || entry.StoreLabel.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || entry.HistoryKey.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || (entry.Override.Hidden && "hidden".Contains(term, StringComparison.OrdinalIgnoreCase))
+                || (entry.Override.Pinned && ("pinned".Contains(term, StringComparison.OrdinalIgnoreCase) || "favorite".Contains(term, StringComparison.OrdinalIgnoreCase)))
                 || (!string.IsNullOrWhiteSpace(entry.Override.CustomTitle) && "renamed".Contains(term, StringComparison.OrdinalIgnoreCase))
-                || (!string.IsNullOrWhiteSpace(entry.Override.CustomIconPath) && "icon".Contains(term, StringComparison.OrdinalIgnoreCase));
+                || (!string.IsNullOrWhiteSpace(entry.Override.CustomIconPath) && "icon".Contains(term, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrWhiteSpace(entry.Override.LaunchArguments) && "args".Contains(term, StringComparison.OrdinalIgnoreCase))
+                || (entry.Override.RunAsAdmin && "admin".Contains(term, StringComparison.OrdinalIgnoreCase));
 
             if (!matched)
             {
@@ -285,9 +343,21 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         {
             return "Epic Games";
         }
+        if (historyKey.StartsWith("gog:", StringComparison.OrdinalIgnoreCase))
+        {
+            return "GOG";
+        }
+        if (historyKey.StartsWith("xbox:", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Xbox";
+        }
         if (historyKey.StartsWith("local:", StringComparison.OrdinalIgnoreCase))
         {
             return "Local";
+        }
+        if (historyKey.StartsWith("manual:", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Manual";
         }
         return "Game";
     }
@@ -304,6 +374,9 @@ internal sealed partial class ManageOverridesPage : DynamicListPage
         {
             "steam" => StoreKind.Steam,
             "epic" => StoreKind.Epic,
+            "gog" => StoreKind.Gog,
+            "xbox" => StoreKind.Xbox,
+            "manual" => StoreKind.Manual,
             _ => StoreKind.Local,
         };
 
@@ -387,7 +460,7 @@ internal sealed partial class ResetSingleOverrideCommand : InvokableCommand
     private readonly string _originalTitle;
     private readonly Action _onChanged;
 
-    public override string Name => "Reset Title, Icon & Visibility to Default";
+    public override string Name => "Reset All Customizations & Visibility to Default";
     public override IconInfo Icon => new("\uE7A7");
 
     public ResetSingleOverrideCommand(string historyKey, string originalTitle, Action onChanged)
@@ -413,7 +486,7 @@ internal sealed partial class ResetAllOverridesCommand : InvokableCommand
 {
     private readonly Action _onChanged;
 
-    public override string Name => "Reset All Hidden & Renamed Games";
+    public override string Name => "Reset All Hidden, Pinned & Customized Games";
     public override IconInfo Icon => new("\uE74D");
 
     public ResetAllOverridesCommand(Action onChanged)
@@ -425,7 +498,7 @@ internal sealed partial class ResetAllOverridesCommand : InvokableCommand
     {
         GameOverridesStore.ResetAll();
         _onChanged();
-        new ToastStatusMessage("Reset all hidden and customized games to default.").Show();
+        new ToastStatusMessage("Reset all hidden, pinned, and customized games to default.").Show();
         return CommandResult.KeepOpen();
     }
 }

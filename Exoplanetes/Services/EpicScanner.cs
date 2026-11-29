@@ -26,26 +26,7 @@ internal sealed class EpicManifestDto
     public string[]? AppCategories { get; set; }
 }
 
-internal sealed class EpicCatalogItemDto
-{
-    [JsonPropertyName("id")]
-    public string? Id { get; set; }
-
-    [JsonPropertyName("keyImages")]
-    public EpicKeyImageDto[]? KeyImages { get; set; }
-}
-
-internal sealed class EpicKeyImageDto
-{
-    [JsonPropertyName("type")]
-    public string? Type { get; set; }
-
-    [JsonPropertyName("url")]
-    public string? Url { get; set; }
-}
-
 [JsonSerializable(typeof(EpicManifestDto))]
-[JsonSerializable(typeof(EpicCatalogItemDto[]))]
 internal sealed partial class EpicJsonContext : JsonSerializerContext;
 
 internal static class EpicScanner
@@ -64,7 +45,7 @@ internal static class EpicScanner
             return [];
         }
 
-        var catalogArt = ReadCatalogArt(manifestsDir);
+        var catalogArt = ReadCatalogArtStreaming(manifestsDir);
         var games = new List<GameEntry>();
         var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -142,7 +123,11 @@ internal static class EpicScanner
         return games;
     }
 
-    private static Dictionary<string, string> ReadCatalogArt(string manifestsDir)
+    /// <summary>
+    /// Streams catcache.bin JSON using Utf8JsonReader so giant Epic catalog arrays are never
+    /// materialized into managed DTO objects on the heap.
+    /// </summary>
+    private static Dictionary<string, string> ReadCatalogArtStreaming(string manifestsDir)
     {
         var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var dataDir = Directory.GetParent(manifestsDir)?.FullName;
@@ -161,27 +146,65 @@ internal static class EpicScanner
         {
             var base64 = File.ReadAllText(cachePath).Trim();
             var jsonBytes = Convert.FromBase64String(base64);
-            var items = JsonSerializer.Deserialize(jsonBytes, EpicJsonContext.Default.EpicCatalogItemDtoArray);
-            if (items is null)
+            var reader = new Utf8JsonReader(jsonBytes, new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip });
+
+            if (!reader.Read() || reader.TokenType != JsonTokenType.StartArray)
             {
                 return result;
             }
 
-            foreach (var item in items)
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
             {
-                if (string.IsNullOrWhiteSpace(item.Id) || item.KeyImages is null)
+                if (reader.TokenType != JsonTokenType.StartObject)
                 {
+                    reader.Skip();
                     continue;
                 }
 
-                var hero = item.KeyImages.FirstOrDefault(k =>
-                    (string.Equals(k.Type, "DieselGameBox", StringComparison.OrdinalIgnoreCase)
-                     || string.Equals(k.Type, "OfferImageWide", StringComparison.OrdinalIgnoreCase))
-                    && IsTrustedEpicUrl(k.Url))?.Url;
+                string? itemId = null;
+                string? heroUrl = null;
 
-                if (!string.IsNullOrEmpty(hero))
+                while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
                 {
-                    result[item.Id] = hero;
+                    if (reader.TokenType != JsonTokenType.PropertyName)
+                    {
+                        continue;
+                    }
+
+                    if (reader.ValueTextEquals("id"u8))
+                    {
+                        reader.Read();
+                        if (reader.TokenType == JsonTokenType.String)
+                        {
+                            itemId = reader.GetString();
+                        }
+                        else
+                        {
+                            reader.Skip();
+                        }
+                    }
+                    else if (reader.ValueTextEquals("keyImages"u8))
+                    {
+                        reader.Read();
+                        if (reader.TokenType == JsonTokenType.StartArray)
+                        {
+                            heroUrl = ReadBestKeyImageUrl(ref reader);
+                        }
+                        else
+                        {
+                            reader.Skip();
+                        }
+                    }
+                    else
+                    {
+                        reader.Read();
+                        reader.Skip();
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(itemId) && !string.IsNullOrEmpty(heroUrl))
+                {
+                    result[itemId] = heroUrl;
                 }
             }
         }
@@ -191,6 +214,71 @@ internal static class EpicScanner
         }
 
         return result;
+    }
+
+    private static string? ReadBestKeyImageUrl(ref Utf8JsonReader reader)
+    {
+        string? bestUrl = null;
+
+        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+        {
+            if (reader.TokenType != JsonTokenType.StartObject)
+            {
+                reader.Skip();
+                continue;
+            }
+
+            string? type = null;
+            string? url = null;
+
+            while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
+            {
+                if (reader.TokenType != JsonTokenType.PropertyName)
+                {
+                    continue;
+                }
+
+                if (reader.ValueTextEquals("type"u8))
+                {
+                    reader.Read();
+                    if (reader.TokenType == JsonTokenType.String)
+                    {
+                        type = reader.GetString();
+                    }
+                    else
+                    {
+                        reader.Skip();
+                    }
+                }
+                else if (reader.ValueTextEquals("url"u8))
+                {
+                    reader.Read();
+                    if (reader.TokenType == JsonTokenType.String)
+                    {
+                        url = reader.GetString();
+                    }
+                    else
+                    {
+                        reader.Skip();
+                    }
+                }
+                else
+                {
+                    reader.Read();
+                    reader.Skip();
+                }
+            }
+
+            if (bestUrl is null
+                && (string.Equals(type, "DieselGameBox", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(type, "OfferImageWide", StringComparison.OrdinalIgnoreCase))
+                && IsTrustedEpicUrl(url))
+            {
+                bestUrl = url;
+            }
+        }
+
+        return bestUrl;
     }
 
     private static bool IsTrustedEpicUrl(string? url)

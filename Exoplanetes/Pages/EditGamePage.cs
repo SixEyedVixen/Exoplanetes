@@ -13,6 +13,9 @@ internal sealed class EditGameFormPayload
 {
     public string? CustomTitle { get; set; }
     public string? CustomIconPath { get; set; }
+    public string? LaunchArguments { get; set; }
+    public string? RunAsAdmin { get; set; }
+    public string? Pinned { get; set; }
     public string? Hidden { get; set; }
 }
 
@@ -23,6 +26,9 @@ internal sealed class EditGameFormData
     public string LaunchTarget { get; set; } = string.Empty;
     public string CustomTitle { get; set; } = string.Empty;
     public string CustomIconPath { get; set; } = string.Empty;
+    public string LaunchArguments { get; set; } = string.Empty;
+    public string RunAsAdmin { get; set; } = "false";
+    public string Pinned { get; set; } = "false";
     public string Hidden { get; set; } = "false";
 }
 
@@ -70,14 +76,22 @@ internal sealed partial class EditGamePage : ContentPage
     private void RefreshCommands()
     {
         var isHidden = GameOverridesStore.Get(_game.HistoryKey)?.Hidden == true;
-        Commands = [
+        var commands = new List<IContextItem>
+        {
             new CommandContextItem(new BrowseCustomIconCommand(_game, _originalTitle, RefreshForm, _onSaved))
             {
                 RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, false, false, (int)VirtualKey.B),
             },
             new CommandContextItem(new ToggleHideGameCommand(_game, _originalTitle, isHidden, _onSaved)),
             new CommandContextItem(new ResetGameOverrideCommand(_game.HistoryKey, _originalTitle, _onSaved)),
-        ];
+        };
+
+        if (_game.Store == StoreKind.Manual)
+        {
+            commands.Add(new CommandContextItem(new RemoveManualGameCommand(_game, _onSaved)));
+        }
+
+        Commands = [.. commands];
     }
 }
 
@@ -107,7 +121,7 @@ internal sealed partial class EditGameForm : FormContent
                 },
                 {
                     "type": "TextBlock",
-                    "text": "Rename this game, choose a custom icon, or hide unwanted executables. Use 'Browse Custom Icon...' from the bottom-right Actions menu (Ctrl+B) to pick an icon or image file.",
+                    "text": "Rename this game, choose a custom icon, configure launch arguments or UAC elevation, pin as favorite, or hide it. Use 'Browse Custom Icon...' in Actions (Ctrl+B) to pick an image.",
                     "wrap": true,
                     "isSubtle": true
                 },
@@ -131,6 +145,25 @@ internal sealed partial class EditGameForm : FormContent
                     "label": "Custom icon path (.ico, .png, .jpg, .exe — leave blank for default)",
                     "placeholder": "Paste a file path or use 'Browse Custom Icon...' in Actions",
                     "value": "${CustomIconPath}"
+                },
+                {
+                    "type": "Input.Text",
+                    "id": "LaunchArguments",
+                    "label": "Launch arguments (e.g. -dx11 -novid --windowed)",
+                    "placeholder": "Optional command-line flags passed when launching",
+                    "value": "${LaunchArguments}"
+                },
+                {
+                    "type": "Input.Toggle",
+                    "id": "RunAsAdmin",
+                    "title": "Run as Administrator (UAC prompt for executables)",
+                    "value": "${RunAsAdmin}"
+                },
+                {
+                    "type": "Input.Toggle",
+                    "id": "Pinned",
+                    "title": "Pin to top as Favorite",
+                    "value": "${Pinned}"
                 },
                 {
                     "type": "Input.Toggle",
@@ -161,6 +194,9 @@ internal sealed partial class EditGameForm : FormContent
             LaunchTarget = _game.LaunchTarget,
             CustomTitle = existing?.CustomTitle ?? string.Empty,
             CustomIconPath = existing?.CustomIconPath ?? string.Empty,
+            LaunchArguments = existing?.LaunchArguments ?? _game.LaunchArguments ?? string.Empty,
+            RunAsAdmin = (existing?.RunAsAdmin ?? _game.RunAsAdmin) ? "true" : "false",
+            Pinned = (existing?.Pinned ?? _game.IsPinned) ? "true" : "false",
             Hidden = existing?.Hidden == true ? "true" : "false",
         };
 
@@ -186,12 +222,19 @@ internal sealed partial class EditGameForm : FormContent
             return CommandResult.KeepOpen();
         }
 
+        var launchArguments = GameOverridesStore.NormalizeOptionalText(parsed.LaunchArguments);
+        var runAsAdmin = bool.TryParse(parsed.RunAsAdmin, out var parsedAdmin) && parsedAdmin;
+        var isPinned = bool.TryParse(parsed.Pinned, out var parsedPinned) && parsedPinned;
         var isHidden = bool.TryParse(parsed.Hidden, out var parsedHidden) && parsedHidden;
+
         var updated = new GameOverride
         {
             Hidden = isHidden,
+            Pinned = isPinned && !isHidden,
             CustomTitle = customTitle,
             CustomIconPath = customIconPath,
+            LaunchArguments = launchArguments,
+            RunAsAdmin = runAsAdmin,
             OriginalTitle = _originalTitle,
             StoreLabel = _game.StoreLabel,
         };
@@ -316,6 +359,36 @@ internal sealed partial class ResetGameOverrideCommand : InvokableCommand
             CultureInfo.InvariantCulture,
             "Reset \"{0}\" to default.",
             _displayTitle)).Show();
+        return CommandResult.GoBack();
+    }
+}
+
+internal sealed partial class RemoveManualGameCommand : InvokableCommand
+{
+    private readonly GameEntry _game;
+    private readonly Action _onChanged;
+
+    public override string Name => "Permanently Remove Manual Game";
+    public override IconInfo Icon => new("\uE74D");
+
+    public RemoveManualGameCommand(GameEntry game, Action onChanged)
+    {
+        _game = game;
+        _onChanged = onChanged;
+    }
+
+    public override CommandResult Invoke()
+    {
+        var removed = ManualGamesStore.RemoveBulk([_game.LaunchTarget]);
+        GameOverridesStore.Remove(_game.HistoryKey);
+        if (removed > 0)
+        {
+            _onChanged();
+            new ToastStatusMessage(string.Format(
+                CultureInfo.InvariantCulture,
+                "Removed manually added game \"{0}\".",
+                _game.Title)).Show();
+        }
         return CommandResult.GoBack();
     }
 }

@@ -21,6 +21,18 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         "Discover installed games from Epic Games Launcher manifests automatically.",
         true);
 
+    private readonly ToggleSetting _scanGog = new(
+        Namespaced(nameof(ScanGog)),
+        "Scan GOG Galaxy library",
+        "Discover installed GOG games from the local Windows Registry automatically.",
+        true);
+
+    private readonly ToggleSetting _scanXbox = new(
+        Namespaced(nameof(ScanXbox)),
+        "Scan Xbox / PC Game Pass library",
+        "Discover installed Xbox and Microsoft Store PC games from local manifests automatically.",
+        true);
+
     private readonly ToggleSetting _scanLocalFolders = new(
         Namespaced(nameof(ScanLocalFolders)),
         "Scan custom local folders",
@@ -57,6 +69,8 @@ internal sealed partial class SettingsManager : JsonSettingsManager
 
     public bool ScanSteam => _scanSteam.Value;
     public bool ScanEpic => _scanEpic.Value;
+    public bool ScanGog => _scanGog.Value;
+    public bool ScanXbox => _scanXbox.Value;
     public bool ScanLocalFolders => _scanLocalFolders.Value;
     public string LocalFolders => _localFolders.Value ?? string.Empty;
     public int ScanDepth => int.TryParse(_scanDepth.Value, out var depth) ? depth : 2;
@@ -71,6 +85,8 @@ internal sealed partial class SettingsManager : JsonSettingsManager
 
         Settings.Add(_scanSteam);
         Settings.Add(_scanEpic);
+        Settings.Add(_scanGog);
+        Settings.Add(_scanXbox);
         Settings.Add(_scanLocalFolders);
         Settings.Add(_localFolders);
         Settings.Add(_scanDepth);
@@ -95,6 +111,8 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     public void UpdateScanConfiguration(
         bool scanSteam,
         bool scanEpic,
+        bool scanGog,
+        bool scanXbox,
         bool scanLocalFolders,
         string localFolders,
         string scanDepth,
@@ -102,6 +120,8 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     {
         _scanSteam.Value = scanSteam;
         _scanEpic.Value = scanEpic;
+        _scanGog.Value = scanGog;
+        _scanXbox.Value = scanXbox;
         _scanLocalFolders.Value = scanLocalFolders;
         _localFolders.Value = localFolders;
         _scanDepth.Value = scanDepth;

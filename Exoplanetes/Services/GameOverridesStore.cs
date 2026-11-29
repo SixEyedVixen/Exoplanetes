@@ -9,11 +9,14 @@ namespace Exoplanetes.Services;
 internal sealed partial class GameOverridesJsonContext : JsonSerializerContext;
 
 /// <summary>
-/// Persists per-game visibility, title, and icon overrides in %APPDATA%\Exoplanetes\overrides.json.
+/// Persists per-game visibility, pin, title, icon, launch arguments, and elevation overrides
+/// in %APPDATA%\Exoplanetes\overrides.json with a write-through in-memory cache.
 /// </summary>
 internal static class GameOverridesStore
 {
     private static readonly Lock FileLock = new();
+    private static Dictionary<string, GameOverride>? _cache;
+    private static DateTime _cachedWriteTimeUtc = DateTime.MinValue;
 
     private static string OverridesFilePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -24,7 +27,13 @@ internal static class GameOverridesStore
     {
         lock (FileLock)
         {
-            return ReadCore();
+            var source = GetCacheLocked();
+            var copy = new Dictionary<string, GameOverride>(source.Count, StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in source)
+            {
+                copy[key] = CloneOverride(value);
+            }
+            return copy;
         }
     }
 
@@ -37,7 +46,9 @@ internal static class GameOverridesStore
 
         lock (FileLock)
         {
-            return ReadCore().GetValueOrDefault(historyKey);
+            return GetCacheLocked().TryGetValue(historyKey, out var value)
+                ? CloneOverride(value)
+                : null;
         }
     }
 
@@ -46,7 +57,7 @@ internal static class GameOverridesStore
         lock (FileLock)
         {
             var count = 0;
-            foreach (var entry in ReadCore().Values)
+            foreach (var entry in GetCacheLocked().Values)
             {
                 if (!entry.IsEmpty)
                 {
@@ -54,6 +65,44 @@ internal static class GameOverridesStore
                 }
             }
             return count;
+        }
+    }
+
+    public static (int HiddenCount, int CustomizedCount, int PinnedCount) GetSummaryCounts()
+    {
+        lock (FileLock)
+        {
+            int hiddenCount = 0;
+            int customizedCount = 0;
+            int pinnedCount = 0;
+
+            foreach (var ov in GetCacheLocked().Values)
+            {
+                if (ov.IsEmpty)
+                {
+                    continue;
+                }
+
+                if (ov.Hidden)
+                {
+                    hiddenCount++;
+                }
+
+                if (ov.Pinned)
+                {
+                    pinnedCount++;
+                }
+
+                if (!string.IsNullOrWhiteSpace(ov.CustomTitle)
+                    || !string.IsNullOrWhiteSpace(ov.CustomIconPath)
+                    || !string.IsNullOrWhiteSpace(ov.LaunchArguments)
+                    || ov.RunAsAdmin)
+                {
+                    customizedCount++;
+                }
+            }
+
+            return (hiddenCount, customizedCount, pinnedCount);
         }
     }
 
@@ -66,12 +115,15 @@ internal static class GameOverridesStore
 
         lock (FileLock)
         {
-            var overrides = ReadCore();
+            var overrides = GetCacheLocked();
             var normalized = new GameOverride
             {
                 Hidden = entry.Hidden,
+                Pinned = entry.Pinned && !entry.Hidden,
                 CustomTitle = NormalizeOptionalText(entry.CustomTitle),
                 CustomIconPath = NormalizeIconPath(entry.CustomIconPath),
+                LaunchArguments = NormalizeOptionalText(entry.LaunchArguments),
+                RunAsAdmin = entry.RunAsAdmin,
                 OriginalTitle = NormalizeOptionalText(entry.OriginalTitle),
                 StoreLabel = NormalizeOptionalText(entry.StoreLabel),
             };
@@ -85,7 +137,7 @@ internal static class GameOverridesStore
                 overrides[historyKey] = normalized;
             }
 
-            WriteCore(overrides);
+            WriteCoreLocked(overrides);
         }
     }
 
@@ -98,7 +150,7 @@ internal static class GameOverridesStore
     {
         lock (FileLock)
         {
-            var overrides = ReadCore();
+            var overrides = GetCacheLocked();
             var changed = false;
 
             foreach (var game in games)
@@ -108,8 +160,11 @@ internal static class GameOverridesStore
                 var updated = new GameOverride
                 {
                     Hidden = hidden,
+                    Pinned = hidden ? false : existing?.Pinned ?? false,
                     CustomTitle = NormalizeOptionalText(existing?.CustomTitle),
                     CustomIconPath = NormalizeIconPath(existing?.CustomIconPath),
+                    LaunchArguments = NormalizeOptionalText(existing?.LaunchArguments),
+                    RunAsAdmin = existing?.RunAsAdmin ?? false,
                     OriginalTitle = NormalizeOptionalText(existing?.OriginalTitle) ?? game.Title,
                     StoreLabel = NormalizeOptionalText(existing?.StoreLabel) ?? game.StoreLabel,
                 };
@@ -127,7 +182,7 @@ internal static class GameOverridesStore
 
             if (changed)
             {
-                WriteCore(overrides);
+                WriteCoreLocked(overrides);
             }
         }
     }
@@ -141,7 +196,7 @@ internal static class GameOverridesStore
     {
         lock (FileLock)
         {
-            var overrides = ReadCore();
+            var overrides = GetCacheLocked();
             var changed = false;
 
             foreach (var historyKey in historyKeys)
@@ -162,6 +217,11 @@ internal static class GameOverridesStore
                 }
 
                 existing.Hidden = hidden;
+                if (hidden)
+                {
+                    existing.Pinned = false;
+                }
+
                 if (existing.IsEmpty)
                 {
                     changed |= overrides.Remove(historyKey);
@@ -175,8 +235,42 @@ internal static class GameOverridesStore
 
             if (changed)
             {
-                WriteCore(overrides);
+                WriteCoreLocked(overrides);
             }
+        }
+    }
+
+    public static bool TogglePinned(GameEntry game)
+    {
+        lock (FileLock)
+        {
+            var overrides = GetCacheLocked();
+            overrides.TryGetValue(game.HistoryKey, out var existing);
+
+            var nextPinned = !(existing?.Pinned ?? game.IsPinned);
+            var updated = new GameOverride
+            {
+                Hidden = existing?.Hidden ?? false,
+                Pinned = nextPinned,
+                CustomTitle = NormalizeOptionalText(existing?.CustomTitle),
+                CustomIconPath = NormalizeIconPath(existing?.CustomIconPath),
+                LaunchArguments = NormalizeOptionalText(existing?.LaunchArguments),
+                RunAsAdmin = existing?.RunAsAdmin ?? false,
+                OriginalTitle = NormalizeOptionalText(existing?.OriginalTitle) ?? game.Title,
+                StoreLabel = NormalizeOptionalText(existing?.StoreLabel) ?? game.StoreLabel,
+            };
+
+            if (updated.IsEmpty)
+            {
+                overrides.Remove(game.HistoryKey);
+            }
+            else
+            {
+                overrides[game.HistoryKey] = updated;
+            }
+
+            WriteCoreLocked(overrides);
+            return nextPinned;
         }
     }
 
@@ -184,14 +278,17 @@ internal static class GameOverridesStore
     {
         lock (FileLock)
         {
-            var overrides = ReadCore();
+            var overrides = GetCacheLocked();
             overrides.TryGetValue(game.HistoryKey, out var existing);
 
             var updated = new GameOverride
             {
                 Hidden = existing?.Hidden ?? false,
+                Pinned = existing?.Pinned ?? false,
                 CustomTitle = NormalizeOptionalText(existing?.CustomTitle),
                 CustomIconPath = NormalizeIconPath(iconPath),
+                LaunchArguments = NormalizeOptionalText(existing?.LaunchArguments),
+                RunAsAdmin = existing?.RunAsAdmin ?? false,
                 OriginalTitle = NormalizeOptionalText(existing?.OriginalTitle)
                     ?? NormalizeOptionalText(originalTitle)
                     ?? game.Title,
@@ -207,24 +304,36 @@ internal static class GameOverridesStore
                 overrides[game.HistoryKey] = updated;
             }
 
-            WriteCore(overrides);
+            WriteCoreLocked(overrides);
         }
     }
 
     public static void Remove(string historyKey)
     {
-        if (string.IsNullOrWhiteSpace(historyKey))
-        {
-            return;
-        }
+        RemoveBulk([historyKey]);
+    }
 
+    public static int RemoveBulk(IEnumerable<string> historyKeys)
+    {
         lock (FileLock)
         {
-            var overrides = ReadCore();
-            if (overrides.Remove(historyKey))
+            var overrides = GetCacheLocked();
+            int removed = 0;
+
+            foreach (var historyKey in historyKeys)
             {
-                WriteCore(overrides);
+                if (!string.IsNullOrWhiteSpace(historyKey) && overrides.Remove(historyKey))
+                {
+                    removed++;
+                }
             }
+
+            if (removed > 0)
+            {
+                WriteCoreLocked(overrides);
+            }
+
+            return removed;
         }
     }
 
@@ -232,7 +341,9 @@ internal static class GameOverridesStore
     {
         lock (FileLock)
         {
-            WriteCore(new Dictionary<string, GameOverride>(StringComparer.OrdinalIgnoreCase));
+            var empty = new Dictionary<string, GameOverride>(StringComparer.OrdinalIgnoreCase);
+            _cache = empty;
+            WriteCoreLocked(empty);
         }
     }
 
@@ -248,43 +359,72 @@ internal static class GameOverridesStore
         return string.IsNullOrWhiteSpace(trimmed) ? null : trimmed;
     }
 
-    private static Dictionary<string, GameOverride> ReadCore()
+    private static Dictionary<string, GameOverride> GetCacheLocked()
     {
         try
         {
-            if (!File.Exists(OverridesFilePath))
+            var path = OverridesFilePath;
+            if (!File.Exists(path))
             {
-                return new Dictionary<string, GameOverride>(StringComparer.OrdinalIgnoreCase);
+                _cache ??= new Dictionary<string, GameOverride>(StringComparer.OrdinalIgnoreCase);
+                _cachedWriteTimeUtc = DateTime.MinValue;
+                return _cache;
             }
 
-            var json = File.ReadAllText(OverridesFilePath);
+            var writeTime = File.GetLastWriteTimeUtc(path);
+            if (_cache is not null && writeTime == _cachedWriteTimeUtc)
+            {
+                return _cache;
+            }
+
+            var json = File.ReadAllText(path);
             var parsed = JsonSerializer.Deserialize(json, GameOverridesJsonContext.Default.DictionaryStringGameOverride);
-            return parsed is null
+            _cache = parsed is null
                 ? new Dictionary<string, GameOverride>(StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, GameOverride>(parsed, StringComparer.OrdinalIgnoreCase);
+            _cachedWriteTimeUtc = writeTime;
+            return _cache;
         }
         catch
         {
-            return new Dictionary<string, GameOverride>(StringComparer.OrdinalIgnoreCase);
+            _cache ??= new Dictionary<string, GameOverride>(StringComparer.OrdinalIgnoreCase);
+            return _cache;
         }
     }
 
-    private static void WriteCore(Dictionary<string, GameOverride> overrides)
+    private static void WriteCoreLocked(Dictionary<string, GameOverride> overrides)
     {
         try
         {
-            var dir = Path.GetDirectoryName(OverridesFilePath);
+            var path = OverridesFilePath;
+            var dir = Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir))
             {
                 Directory.CreateDirectory(dir);
             }
 
             var json = JsonSerializer.Serialize(overrides, GameOverridesJsonContext.Default.DictionaryStringGameOverride);
-            File.WriteAllText(OverridesFilePath, json);
+            var tmpPath = path + ".tmp";
+            File.WriteAllText(tmpPath, json);
+            File.Move(tmpPath, path, overwrite: true);
+            _cache = overrides;
+            _cachedWriteTimeUtc = File.GetLastWriteTimeUtc(path);
         }
         catch
         {
             // Persisting overrides is best-effort and must not crash the extension.
         }
     }
+
+    private static GameOverride CloneOverride(GameOverride source) => new()
+    {
+        Hidden = source.Hidden,
+        Pinned = source.Pinned,
+        CustomTitle = source.CustomTitle,
+        CustomIconPath = source.CustomIconPath,
+        LaunchArguments = source.LaunchArguments,
+        RunAsAdmin = source.RunAsAdmin,
+        OriginalTitle = source.OriginalTitle,
+        StoreLabel = source.StoreLabel,
+    };
 }

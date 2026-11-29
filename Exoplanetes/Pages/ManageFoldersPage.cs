@@ -5,6 +5,7 @@ using Exoplanetes.Helpers;
 using Exoplanetes.Services;
 using Microsoft.CommandPalette.Extensions;
 using Microsoft.CommandPalette.Extensions.Toolkit;
+using Windows.System;
 
 namespace Exoplanetes.Pages;
 
@@ -13,6 +14,8 @@ internal sealed class FolderFormPayload
     public string? LocalFolders { get; set; }
     public string? ScanSteam { get; set; }
     public string? ScanEpic { get; set; }
+    public string? ScanGog { get; set; }
+    public string? ScanXbox { get; set; }
     public string? ScanLocalFolders { get; set; }
     public string? ScanDepth { get; set; }
     public string? IncludeShortcuts { get; set; }
@@ -23,6 +26,8 @@ internal sealed class FolderFormData
     public string LocalFolders { get; set; } = string.Empty;
     public string ScanSteam { get; set; } = "true";
     public string ScanEpic { get; set; } = "true";
+    public string ScanGog { get; set; } = "true";
+    public string ScanXbox { get; set; } = "true";
     public string ScanLocalFolders { get; set; } = "true";
     public string ScanDepth { get; set; } = "2";
     public string IncludeShortcuts { get; set; } = "true";
@@ -42,8 +47,12 @@ internal sealed partial class ManageFoldersPage : ContentPage
 
         Icon = new IconInfo("\uE8B7");
         Title = "Configure Game Scan Folders";
-        Name = "Configure Folders";
+        Name = "Configure Folders & Sources";
         Commands = [
+            new CommandContextItem(new MultiAddGamesCommand(onSaved))
+            {
+                RequestedShortcut = KeyChordHelpers.FromModifiers(true, false, true, false, (int)VirtualKey.A),
+            },
             new CommandContextItem(new BrowseAndAddFolderCommand(settings, RefreshForm, onSaved)),
         ];
     }
@@ -85,7 +94,7 @@ internal sealed partial class ManageFoldersForm : FormContent
                 },
                 {
                     "type": "TextBlock",
-                    "text": "Enter one folder per line or separate folders with semicolons (;). You can also use 'Browse & Add Folder...' from the bottom-right Actions menu.",
+                    "text": "Enter one folder per line or separate folders with semicolons (;). Use the bottom-right Actions menu to 'Multi-Add Game Files...' (Ctrl+Shift+A) or 'Browse & Add Folder...'.",
                     "wrap": true,
                     "isSubtle": true
                 },
@@ -131,6 +140,18 @@ internal sealed partial class ManageFoldersForm : FormContent
                     "id": "ScanEpic",
                     "title": "Scan Epic Games library",
                     "value": "${ScanEpic}"
+                },
+                {
+                    "type": "Input.Toggle",
+                    "id": "ScanGog",
+                    "title": "Scan GOG Galaxy library",
+                    "value": "${ScanGog}"
+                },
+                {
+                    "type": "Input.Toggle",
+                    "id": "ScanXbox",
+                    "title": "Scan Xbox / PC Game Pass library",
+                    "value": "${ScanXbox}"
                 }
             ],
             "actions": [
@@ -153,6 +174,8 @@ internal sealed partial class ManageFoldersForm : FormContent
             LocalFolders = string.Join("\n", folders),
             ScanSteam = _settings.ScanSteam ? "true" : "false",
             ScanEpic = _settings.ScanEpic ? "true" : "false",
+            ScanGog = _settings.ScanGog ? "true" : "false",
+            ScanXbox = _settings.ScanXbox ? "true" : "false",
             ScanLocalFolders = _settings.ScanLocalFolders ? "true" : "false",
             ScanDepth = _settings.ScanDepth.ToString(CultureInfo.InvariantCulture),
             IncludeShortcuts = _settings.IncludeShortcuts ? "true" : "false",
@@ -172,13 +195,15 @@ internal sealed partial class ManageFoldersForm : FormContent
         _settings.UpdateScanConfiguration(
             scanSteam: ParseBool(parsed.ScanSteam, true),
             scanEpic: ParseBool(parsed.ScanEpic, true),
+            scanGog: ParseBool(parsed.ScanGog, true),
+            scanXbox: ParseBool(parsed.ScanXbox, true),
             scanLocalFolders: ParseBool(parsed.ScanLocalFolders, true),
             localFolders: normalizedFolders,
             scanDepth: parsed.ScanDepth is "1" or "2" or "3" ? parsed.ScanDepth : "2",
             includeShortcuts: ParseBool(parsed.IncludeShortcuts, true));
 
         _onSaved();
-        new ToastStatusMessage("Saved game scan folders and rescanned.").Show();
+        new ToastStatusMessage("Saved game scan sources and rescanned.").Show();
         return CommandResult.GoBack();
     }
 
@@ -212,6 +237,66 @@ internal sealed partial class BrowseAndAddFolderCommand : InvokableCommand
             _onRescan();
             new ToastStatusMessage(added ? $"Added folder: {chosen}" : $"Folder already added: {chosen}").Show();
         }
+        return CommandResult.KeepOpen();
+    }
+}
+
+internal sealed partial class MultiAddGamesCommand : InvokableCommand
+{
+    private readonly Action _onAdded;
+
+    public override string Name => "Multi-Add Game Files...";
+    public override IconInfo Icon => new("\uE710");
+
+    public MultiAddGamesCommand(Action onAdded)
+    {
+        _onAdded = onAdded;
+    }
+
+    public override CommandResult Invoke()
+    {
+        var chosenFiles = FolderPicker.PickMultipleGameFiles();
+        if (chosenFiles.Count == 0)
+        {
+            return CommandResult.KeepOpen();
+        }
+
+        var (added, duplicates, skipped) = ManualGamesStore.AddRange(chosenFiles);
+        if (added > 0)
+        {
+            _onAdded();
+        }
+
+        string message;
+        if (added > 0 && duplicates == 0 && skipped == 0)
+        {
+            message = string.Format(
+                CultureInfo.InvariantCulture,
+                "Added {0} game file(s) to Exoplanetes.",
+                added);
+        }
+        else if (added > 0)
+        {
+            message = string.Format(
+                CultureInfo.InvariantCulture,
+                "Added {0} game file(s) ({1} already added, {2} skipped).",
+                added,
+                duplicates,
+                skipped);
+        }
+        else if (duplicates > 0)
+        {
+            message = string.Format(
+                CultureInfo.InvariantCulture,
+                "All {0} selected game file(s) were already added.",
+                duplicates);
+        }
+        else
+        {
+            message = "No supported game files (.exe, .lnk, .url, .bat, .cmd) were added.";
+        }
+
+        new ToastStatusMessage(message).Show();
         return CommandResult.KeepOpen();
     }
 }

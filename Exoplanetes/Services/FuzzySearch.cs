@@ -1,0 +1,318 @@
+using System.Text;
+using Exoplanetes.Models;
+
+namespace Exoplanetes.Services;
+
+/// <summary>
+/// Precomputed per-game search metadata for sub-millisecond in-memory filtering and ranking.
+/// </summary>
+internal sealed class SearchableGameMetadata
+{
+    public string TitleLower { get; }
+    public string StoreLower { get; }
+    public string InstallDirLower { get; }
+    public string Acronym { get; }
+
+    public SearchableGameMetadata(GameEntry game)
+    {
+        TitleLower = game.Title.ToLowerInvariant();
+        StoreLower = game.StoreLabel.ToLowerInvariant();
+        InstallDirLower = game.InstallDir.ToLowerInvariant();
+        Acronym = BuildAcronym(TitleLower);
+    }
+
+    private static string BuildAcronym(string titleLower)
+    {
+        if (string.IsNullOrEmpty(titleLower))
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder(16);
+        bool expectInitial = true;
+
+        for (int i = 0; i < titleLower.Length; i++)
+        {
+            char c = titleLower[i];
+            if (char.IsLetter(c))
+            {
+                if (expectInitial)
+                {
+                    sb.Append(c);
+                    expectInitial = false;
+                }
+            }
+            else if (char.IsDigit(c))
+            {
+                sb.Append(c);
+                expectInitial = false;
+            }
+            else
+            {
+                // Apostrophe inside a word ("baldur's") does not start a new word;
+                // spaces, hyphens, colons, underscores, slashes do.
+                if (c != '\'' && c != '\u2019')
+                {
+                    expectInitial = true;
+                }
+            }
+        }
+
+        return sb.ToString();
+    }
+}
+
+/// <summary>
+/// Lightweight span-based fuzzy and acronym matcher with optional store/pinned quick prefixes
+/// (steam:, epic:, gog:, xbox:, local:, manual:, pinned:, fav:).
+/// </summary>
+internal static class FuzzySearch
+{
+    internal readonly record struct ParsedQuery(
+        StoreKind? StoreFilter,
+        bool PinnedOnly,
+        string[] Terms);
+
+    public static ParsedQuery ParseQuery(string? rawQuery)
+    {
+        if (string.IsNullOrWhiteSpace(rawQuery))
+        {
+            return new ParsedQuery(null, false, []);
+        }
+
+        StoreKind? storeFilter = null;
+        bool pinnedOnly = false;
+        var terms = new List<string>(4);
+
+        foreach (var rawToken in rawQuery.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var token = rawToken.ToLowerInvariant();
+            if (TryConsumePrefix(token, "steam:", out var rest))
+            {
+                storeFilter = StoreKind.Steam;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "epic:", out rest))
+            {
+                storeFilter = StoreKind.Epic;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "gog:", out rest))
+            {
+                storeFilter = StoreKind.Gog;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "xbox:", out rest))
+            {
+                storeFilter = StoreKind.Xbox;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "local:", out rest))
+            {
+                storeFilter = StoreKind.Local;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "manual:", out rest))
+            {
+                storeFilter = StoreKind.Manual;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "pinned:", out rest) || TryConsumePrefix(token, "fav:", out rest))
+            {
+                pinnedOnly = true;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+
+            terms.Add(token);
+        }
+
+        return new ParsedQuery(storeFilter, pinnedOnly, [.. terms]);
+    }
+
+    public static int Score(
+        GameEntry game,
+        SearchableGameMetadata meta,
+        in ParsedQuery query,
+        bool includeInstallDir = false)
+    {
+        if (query.StoreFilter.HasValue && game.Store != query.StoreFilter.Value)
+        {
+            return 0;
+        }
+
+        if (query.PinnedOnly && !game.IsPinned)
+        {
+            return 0;
+        }
+
+        if (query.Terms.Length == 0)
+        {
+            return 1;
+        }
+
+        int totalScore = 0;
+        foreach (var term in query.Terms)
+        {
+            int termScore = ScoreSingleTerm(meta, term.AsSpan(), includeInstallDir);
+            if (termScore <= 0)
+            {
+                return 0;
+            }
+            totalScore += termScore;
+        }
+
+        return totalScore;
+    }
+
+    private static int ScoreSingleTerm(SearchableGameMetadata meta, ReadOnlySpan<char> term, bool includeInstallDir)
+    {
+        var title = meta.TitleLower.AsSpan();
+        var acronym = meta.Acronym.AsSpan();
+
+        if (title.Equals(term, StringComparison.Ordinal))
+        {
+            return 1000;
+        }
+
+        if (title.StartsWith(term, StringComparison.Ordinal))
+        {
+            return 850 + Math.Min(term.Length * 4, 80);
+        }
+
+        int titleIdx = title.IndexOf(term, StringComparison.Ordinal);
+        if (titleIdx >= 0)
+        {
+            bool atBoundary = titleIdx == 0 || !char.IsLetterOrDigit(title[titleIdx - 1]);
+            return atBoundary ? 720 - Math.Min(titleIdx, 60) : 560 - Math.Min(titleIdx, 80);
+        }
+
+        if (!acronym.IsEmpty)
+        {
+            if (acronym.Equals(term, StringComparison.Ordinal))
+            {
+                return 680;
+            }
+
+            if (acronym.StartsWith(term, StringComparison.Ordinal))
+            {
+                return 620;
+            }
+
+            if (term.Length >= 2 && acronym.IndexOf(term, StringComparison.Ordinal) >= 0)
+            {
+                return 500;
+            }
+        }
+
+        if (meta.StoreLower.AsSpan().IndexOf(term, StringComparison.Ordinal) >= 0)
+        {
+            return 440;
+        }
+
+        if (includeInstallDir && meta.InstallDirLower.AsSpan().IndexOf(term, StringComparison.Ordinal) >= 0)
+        {
+            return 420;
+        }
+
+        // Ordered fuzzy subsequence match (e.g. "cp77" -> "cyberpunk 2077", "hl2" -> "half-life 2")
+        if (term.Length >= 2)
+        {
+            int fuzzy = ScoreSubsequence(title, term);
+            if (fuzzy > 0)
+            {
+                return fuzzy;
+            }
+        }
+
+        return 0;
+    }
+
+    private static int ScoreSubsequence(ReadOnlySpan<char> haystack, ReadOnlySpan<char> needle)
+    {
+        int hIdx = 0;
+        int nIdx = 0;
+        int prevMatch = -2;
+        int consecutive = 0;
+        int boundaryHits = 0;
+        int totalGap = 0;
+        int firstMatch = -1;
+
+        while (hIdx < haystack.Length && nIdx < needle.Length)
+        {
+            if (haystack[hIdx] == needle[nIdx])
+            {
+                if (firstMatch < 0)
+                {
+                    firstMatch = hIdx;
+                }
+                else
+                {
+                    int gap = hIdx - prevMatch - 1;
+                    if (gap == 0)
+                    {
+                        consecutive++;
+                    }
+                    else
+                    {
+                        totalGap += gap;
+                    }
+                }
+
+                if (hIdx == 0 || !char.IsLetterOrDigit(haystack[hIdx - 1]))
+                {
+                    boundaryHits++;
+                }
+
+                prevMatch = hIdx;
+                nIdx++;
+            }
+            hIdx++;
+        }
+
+        if (nIdx < needle.Length)
+        {
+            return 0;
+        }
+
+        // Guard against noisy matches where 2 letters are scattered far apart without boundary hits
+        if (needle.Length == 2 && boundaryHits == 0 && consecutive == 0 && totalGap > 3)
+        {
+            return 0;
+        }
+
+        int score = 200
+            + (boundaryHits * 45)
+            + (consecutive * 30)
+            - Math.Min(totalGap * 4, 120)
+            - Math.Min(Math.Max(0, firstMatch) * 2, 40);
+
+        return Math.Max(120, score);
+    }
+
+    private static bool TryConsumePrefix(string token, string prefix, out string remainder)
+    {
+        if (token.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            remainder = token[prefix.Length..];
+            return true;
+        }
+
+        remainder = string.Empty;
+        return false;
+    }
+
+    private static void AddIfNotEmpty(List<string> terms, string value)
+    {
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            terms.Add(value);
+        }
+    }
+}

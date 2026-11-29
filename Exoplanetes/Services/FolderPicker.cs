@@ -3,12 +3,13 @@ using System.Runtime.InteropServices;
 namespace Exoplanetes.Services;
 
 /// <summary>
-/// Opens native Windows folder and file pickers via COM IFileOpenDialog on an STA thread.
+/// Opens native Windows folder and single/multi-file pickers via COM IFileOpenDialog on an STA thread.
 /// </summary>
 internal static class FolderPicker
 {
     private const uint FOS_PICKFOLDERS = 0x00000020;
     private const uint FOS_FORCEFILESYSTEM = 0x00000040;
+    private const uint FOS_ALLOWMULTISELECT = 0x00000200;
     private const uint FOS_PATHMUSTEXIST = 0x00000800;
     private const uint FOS_FILEMUSTEXIST = 0x00001000;
     private const uint SIGDN_FILESYSPATH = 0x80058000;
@@ -21,15 +22,38 @@ internal static class FolderPicker
         ("All Files (*.*)", "*.*"),
     ];
 
-    public static string? PickFolder(string title = "Select a local games folder to scan") =>
-        RunFileOpenDialog(title, pickFolders: true, filters: null);
+    private static readonly (string Name, string Spec)[] GameFileFilters =
+    [
+        ("Game Executables & Shortcuts (*.exe;*.lnk;*.url;*.bat;*.cmd)", "*.exe;*.lnk;*.url;*.bat;*.cmd"),
+        ("Executables (*.exe)", "*.exe"),
+        ("Shortcuts (*.lnk;*.url)", "*.lnk;*.url"),
+        ("Batch & Scripts (*.bat;*.cmd)", "*.bat;*.cmd"),
+        ("All Files (*.*)", "*.*"),
+    ];
 
-    public static string? PickIconOrImageFile(string title = "Select a custom icon (.ico, .png, .jpg, .exe)") =>
-        RunFileOpenDialog(title, pickFolders: false, filters: IconAndImageFilters);
-
-    private static string? RunFileOpenDialog(string title, bool pickFolders, (string Name, string Spec)[]? filters)
+    public static string? PickFolder(string title = "Select a local games folder to scan")
     {
-        string? selected = null;
+        var results = RunFileOpenDialog(title, pickFolders: true, allowMultiSelect: false, filters: null);
+        return results.Count > 0 ? results[0] : null;
+    }
+
+    public static string? PickIconOrImageFile(string title = "Select a custom icon (.ico, .png, .jpg, .exe)")
+    {
+        var results = RunFileOpenDialog(title, pickFolders: false, allowMultiSelect: false, filters: IconAndImageFilters);
+        return results.Count > 0 ? results[0] : null;
+    }
+
+    public static IReadOnlyList<string> PickMultipleGameFiles(
+        string title = "Select one or more game executables or shortcuts (Ctrl/Shift-click)") =>
+        RunFileOpenDialog(title, pickFolders: false, allowMultiSelect: true, filters: GameFileFilters);
+
+    private static List<string> RunFileOpenDialog(
+        string title,
+        bool pickFolders,
+        bool allowMultiSelect,
+        (string Name, string Spec)[]? filters)
+    {
+        var selected = new List<string>();
         var thread = new Thread(() =>
         {
             try
@@ -48,6 +72,16 @@ internal static class FolderPicker
                     var updatedOptions = pickFolders
                         ? options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM
                         : (options & ~FOS_PICKFOLDERS) | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_FILEMUSTEXIST;
+
+                    if (allowMultiSelect)
+                    {
+                        updatedOptions |= FOS_ALLOWMULTISELECT;
+                    }
+                    else
+                    {
+                        updatedOptions &= ~FOS_ALLOWMULTISELECT;
+                    }
+
                     dialog.SetOptions(updatedOptions);
                     dialog.SetTitle(title);
 
@@ -75,9 +109,61 @@ internal static class FolderPicker
                     int hr = dialog.Show(nint.Zero);
                     if (hr == 0)
                     {
-                        dialog.GetResult(out var item);
-                        item.GetDisplayName(SIGDN_FILESYSPATH, out selected);
-                        Marshal.ReleaseComObject(item);
+                        if (allowMultiSelect)
+                        {
+                            dialog.GetResults(out var resultsArray);
+                            if (resultsArray is not null)
+                            {
+                                try
+                                {
+                                    resultsArray.GetCount(out uint count);
+                                    for (uint i = 0; i < count; i++)
+                                    {
+                                        resultsArray.GetItemAt(i, out var item);
+                                        if (item is null)
+                                        {
+                                            continue;
+                                        }
+
+                                        try
+                                        {
+                                            item.GetDisplayName(SIGDN_FILESYSPATH, out var path);
+                                            if (!string.IsNullOrWhiteSpace(path))
+                                            {
+                                                selected.Add(path);
+                                            }
+                                        }
+                                        finally
+                                        {
+                                            Marshal.ReleaseComObject(item);
+                                        }
+                                    }
+                                }
+                                finally
+                                {
+                                    Marshal.ReleaseComObject(resultsArray);
+                                }
+                            }
+                        }
+                        else
+                        {
+                            dialog.GetResult(out var item);
+                            if (item is not null)
+                            {
+                                try
+                                {
+                                    item.GetDisplayName(SIGDN_FILESYSPATH, out var path);
+                                    if (!string.IsNullOrWhiteSpace(path))
+                                    {
+                                        selected.Add(path);
+                                    }
+                                }
+                                finally
+                                {
+                                    Marshal.ReleaseComObject(item);
+                                }
+                            }
+                        }
                     }
                 }
                 finally
@@ -92,7 +178,7 @@ internal static class FolderPicker
             }
             catch
             {
-                selected = null;
+                selected.Clear();
             }
         });
 
@@ -138,8 +224,22 @@ internal static class FolderPicker
         void SetClientGuid(ref Guid guid);
         void ClearClientData();
         void SetFilter(nint pFilter);
-        void GetResults(out nint ppenum);
-        void GetSelectedItems(out nint ppsai);
+        void GetResults(out IShellItemArray ppenum);
+        void GetSelectedItems(out IShellItemArray ppsai);
+    }
+
+    [ComImport]
+    [Guid("B63EA76D-1F85-456F-A19C-48159EFA858B")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItemArray
+    {
+        void BindToHandler(nint pbc, ref Guid bhid, ref Guid riid, out nint ppvOut);
+        void GetPropertyStore(int flags, ref Guid riid, out nint ppv);
+        void GetPropertyDescriptionList(nint keyType, ref Guid riid, out nint ppv);
+        void GetAttributes(int dwAttribFlags, uint sfgaoMask, out uint psfgaoAttribs);
+        void GetCount(out uint pdwNumItems);
+        void GetItemAt(uint dwIndex, out IShellItem ppsi);
+        void EnumItems(out nint ppenumShellItems);
     }
 
     [ComImport]

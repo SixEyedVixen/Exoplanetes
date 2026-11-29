@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Exoplanetes.Models;
 
@@ -5,6 +6,9 @@ namespace Exoplanetes.Services;
 
 internal static class LocalFolderScanner
 {
+    private static readonly ConcurrentDictionary<string, (long LastWriteUtcTicks, string Title)> TitleCache =
+        new(StringComparer.OrdinalIgnoreCase);
+
     private static readonly string[] ExcludedDirectoryNames =
     [
         "_commonredist", "redist", "directx", "support", "dotnet", "vc", "__installer",
@@ -162,7 +166,7 @@ internal static class LocalFolderScanner
             return;
         }
 
-        var title = ResolveTitle(fullPath);
+        var title = ResolveTitleCached(fullPath);
         games.Add(new GameEntry(
             Store: StoreKind.Local,
             SourceId: fullPath.ToLowerInvariant(),
@@ -173,7 +177,33 @@ internal static class LocalFolderScanner
             IconPath: fullPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? fullPath : null));
     }
 
-    private static string ResolveTitle(string filePath)
+    /// <summary>
+    /// Resolves a clean display title for a game executable or shortcut, caching PE FileVersionInfo
+    /// reads by (FullPath, LastWriteTimeUtc) to avoid repeated disk I/O across rescans.
+    /// </summary>
+    internal static string ResolveTitleCached(string filePath)
+    {
+        long lastWriteTicks = 0;
+        try
+        {
+            lastWriteTicks = File.GetLastWriteTimeUtc(filePath).Ticks;
+        }
+        catch
+        {
+            // Ignore timestamp read errors.
+        }
+
+        if (TitleCache.TryGetValue(filePath, out var cached) && cached.LastWriteUtcTicks == lastWriteTicks)
+        {
+            return cached.Title;
+        }
+
+        var title = ResolveTitleCore(filePath);
+        TitleCache[filePath] = (lastWriteTicks, title);
+        return title;
+    }
+
+    private static string ResolveTitleCore(string filePath)
     {
         var fileNameTitle = Path.GetFileNameWithoutExtension(filePath);
 

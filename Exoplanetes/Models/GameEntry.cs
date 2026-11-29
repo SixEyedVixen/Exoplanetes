@@ -4,7 +4,10 @@ internal enum StoreKind
 {
     Steam,
     Epic,
+    Gog,
+    Xbox,
     Local,
+    Manual,
 }
 
 internal sealed record GameEntry(
@@ -18,13 +21,19 @@ internal sealed record GameEntry(
     string? HeroPath = null,
     string? HeroUrl = null,
     long? LastPlayedUnix = null,
-    long? PlaytimeMinutes = null)
+    long? PlaytimeMinutes = null,
+    bool IsPinned = false,
+    string? LaunchArguments = null,
+    bool RunAsAdmin = false)
 {
     public string StoreLabel => Store switch
     {
         StoreKind.Steam => "Steam",
         StoreKind.Epic => "Epic Games",
+        StoreKind.Gog => "GOG",
+        StoreKind.Xbox => "Xbox",
         StoreKind.Local => "Local",
+        StoreKind.Manual => "Manual",
         _ => "Game",
     };
 
