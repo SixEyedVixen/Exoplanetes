@@ -11,6 +11,8 @@ namespace Exoplanetes.Services;
 /// </summary>
 internal static class SessionTracker
 {
+    private const long MinAutoBackupSessionSeconds = 120;
+
     private static readonly ConcurrentDictionary<string, byte> ActiveSessions =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -26,11 +28,14 @@ internal static class SessionTracker
             return;
         }
 
+        RetroAchievementsLiveService.Start(game, AchievementWatcherService.CurrentSettings);
+
         _ = Task.Run(async () =>
         {
+            long sessionStartUnix = startedUnix;
+            bool sessionRecorded = false;
             try
             {
-                long sessionStartUnix = startedUnix;
                 bool trackedDirect = false;
 
                 if (launchedProcess is not null)
@@ -76,6 +81,7 @@ internal static class SessionTracker
                         }
 
                         RecordAndNotify(game, sessionStartUnix, onSessionRecorded);
+                        sessionRecorded = true;
                         return;
                     }
                 }
@@ -83,6 +89,7 @@ internal static class SessionTracker
                 if (trackedDirect)
                 {
                     RecordAndNotify(game, sessionStartUnix, onSessionRecorded);
+                    sessionRecorded = true;
                 }
             }
             catch
@@ -92,10 +99,46 @@ internal static class SessionTracker
             finally
             {
                 ActiveSessions.TryRemove(game.HistoryKey, out _);
+                RetroAchievementsLiveService.Stop(game);
                 // Game closed (or never found): live-alerts hides its Achievements tab.
                 AchievementWatcherService.NotifyLiveAlertsGameEvent(game, "stop");
+                if (sessionRecorded)
+                {
+                    TryAutoBackupAfterSession(game, sessionStartUnix);
+                }
             }
         });
+    }
+
+    /// <summary>
+    /// Opt-in: backs up the game's saves after a real play session ends. Sessions shorter than
+    /// two minutes (crash on launch, quick settings check) are skipped so they don't push useful
+    /// backups out of the keep-latest-5 rotation.
+    /// </summary>
+    private static void TryAutoBackupAfterSession(GameEntry game, long sessionStartUnix)
+    {
+        var settings = AchievementWatcherService.CurrentSettings;
+        if (settings is null || !settings.AutoBackupOnExit)
+        {
+            return;
+        }
+
+        var playedSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - sessionStartUnix;
+        if (playedSeconds < MinAutoBackupSessionSeconds)
+        {
+            return;
+        }
+
+        try
+        {
+            // Give the game a moment to finish flushing save files after its process exits.
+            Thread.Sleep(TimeSpan.FromSeconds(5));
+            SaveBackupService.BackupGame(game, settings);
+        }
+        catch
+        {
+            // Auto-backup is best effort and must never crash the extension host.
+        }
     }
 
     private static void RecordAndNotify(

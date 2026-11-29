@@ -91,6 +91,13 @@ internal sealed class RaAchievementDto
 
     [JsonPropertyName("DateEarnedHardcore")]
     public string? DateEarnedHardcore { get; set; }
+
+    [JsonPropertyName("BadgeName")]
+    public string? BadgeName { get; set; }
+
+    [JsonPropertyName("NumAwarded")]
+    [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
+    public int NumAwarded { get; set; }
 }
 
 internal sealed class RaGameProgressResponseDto
@@ -109,6 +116,10 @@ internal sealed class RaGameProgressResponseDto
 
     [JsonPropertyName("NumAchievements")]
     public int NumAchievements { get; set; }
+
+    [JsonPropertyName("NumDistinctPlayers")]
+    [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString)]
+    public int NumDistinctPlayers { get; set; }
 
     [JsonPropertyName("Achievements")]
     public Dictionary<string, RaAchievementDto>? Achievements { get; set; }
@@ -1376,6 +1387,10 @@ internal static class AchievementService
                         Points = ach.Points,
                         Unlocked = unlocked,
                         UnlockedUnix = unlockedUnix,
+                        BadgeName = string.IsNullOrWhiteSpace(ach.BadgeName) ? null : ach.BadgeName.Trim(),
+                        RarityPercent = dto.NumDistinctPlayers > 0
+                            ? Math.Clamp(ach.NumAwarded * 100.0 / dto.NumDistinctPlayers, 0.0, 100.0)
+                            : null,
                     });
                 }
             }

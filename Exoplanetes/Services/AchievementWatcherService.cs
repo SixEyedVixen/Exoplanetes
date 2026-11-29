@@ -25,6 +25,9 @@ internal static partial class AchievementWatcherService
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> FileLocks = new(StringComparer.OrdinalIgnoreCase);
 
     private static SettingsManager? _settings;
+
+    /// <summary>Settings shared with background helpers (session tracker, RetroAchievements live alerts).</summary>
+    internal static SettingsManager? CurrentSettings => _settings;
     private static CancellationTokenSource? _cts;
     private static volatile bool _isRunning;
     private static volatile bool _baselineReady;

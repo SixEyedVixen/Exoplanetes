@@ -12,6 +12,12 @@ internal sealed class AchievementItem
     public bool Hidden { get; set; }
     public int Points { get; set; }
     public string? IconPath { get; set; }
+
+    /// <summary>RetroAchievements badge image name (media.retroachievements.org/Badge/&lt;name&gt;.png).</summary>
+    public string? BadgeName { get; set; }
+
+    /// <summary>Share of players who have unlocked this achievement (0-100), when the source reports it.</summary>
+    public double? RarityPercent { get; set; }
 }
 
 internal readonly record struct AchievementUnlockState(
