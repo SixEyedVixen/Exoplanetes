@@ -121,8 +121,22 @@ Both apps can run at the same time: every data file is written to a temporary fi
 
 ## Requirements
 
-- Windows 10/11 (x64 or ARM64)
-- [Microsoft PowerToys](https://github.com/microsoft/PowerToys) with **Command Palette** enabled
+**To use it:**
+
+- Windows 10 version 2004 (build 19041) or later, or Windows 11, on x64 or ARM64.
+- **Command Palette extension:** [Microsoft PowerToys](https://github.com/microsoft/PowerToys) with **Command Palette** turned on, and **Developer Mode** on (Settings > System > For developers), because the extension is sideloaded rather than installed from the Store.
+- **Standalone launcher:** nothing else. .NET and the Windows App SDK are bundled into the exe, and you don't need PowerToys or Developer Mode.
+- You don't need to install .NET for either one: the sideload zip and the launcher both carry their own runtime.
+
+**Optional, only for the features that use them:**
+
+- [live-alerts](https://github.com/SixEyedVixen/live-alerts) in [Windhawk](https://windhawk.net), for on-screen achievement popups (see [Works with live-alerts](#works-with-live-alerts)).
+- A free [Twitch developer Client ID and Secret](https://dev.twitch.tv/console/apps), for IGDB artwork.
+- A [RetroAchievements](https://retroachievements.org) username and Web API key, for emulator achievements.
+- Your own [Steam Web API key](https://steamcommunity.com/dev/apikey), to list owned Steam games that aren't installed and to fill in Steam achievements that aren't stored locally.
+- [Ludusavi](https://github.com/mtkennerly/ludusavi), for save backups across 20,000+ games. The built-in ZIP backup works without it.
+
+**To build it yourself:** the [.NET 10 SDK](https://dotnet.microsoft.com/download) (10.0.100 or newer). Inno Setup 6 is also needed if you want to build the launcher installer.
 
 ## Local Build & Sideload (Developer Mode)
 
