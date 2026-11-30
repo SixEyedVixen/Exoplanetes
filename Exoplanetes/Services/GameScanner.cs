@@ -371,7 +371,8 @@ internal static class GameScanner
         GameEntry game,
         bool trackPlaytimeSession = true,
         Action<GameEntry, long, long>? onSessionRecorded = null,
-        SteamLaunchMode steamLaunchMode = SteamLaunchMode.Normal)
+        SteamLaunchMode steamLaunchMode = SteamLaunchMode.Normal,
+        EpicLaunchMode epicLaunchMode = EpicLaunchMode.Silent)
     {
         bool closeSteamAfter = game.Store == StoreKind.Steam && steamLaunchMode == SteamLaunchMode.SilentCloseAfter;
         try
@@ -462,6 +463,12 @@ internal static class GameScanner
                     var appId = game.SourceId;
                     psi.FileName = $"steam://run/{appId}//{Uri.EscapeDataString(args)}";
                 }
+                else if (game.Store == StoreKind.Epic)
+                {
+                    // Always through the Epic Games Launcher (sign-in, updates, cloud saves, anti-cheat such as
+                    // Fortnite's): never the game's exe. Silent keeps the launcher in the tray.
+                    psi.FileName = epicLaunchMode.ApplyTo(target);
+                }
                 else
                 {
                     psi.FileName = target;
@@ -475,9 +482,10 @@ internal static class GameScanner
 
             var startedProcess = Process.Start(psi);
             if (startedProcess is not null
-                && psi.FileName.EndsWith("steam.exe", StringComparison.OrdinalIgnoreCase))
+                && (psi.FileName.EndsWith("steam.exe", StringComparison.OrdinalIgnoreCase) || game.Store == StoreKind.Epic))
             {
-                // steam.exe may be the long-lived Steam client itself; never time it as the game.
+                // steam.exe may be the long-lived Steam client itself, and an Epic launch link can hand back the
+                // Epic Games Launcher it started; never time either as the game.
                 // The tracker then attaches to the real game process inside InstallDir.
                 startedProcess.Dispose();
                 startedProcess = null;

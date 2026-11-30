@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using Exoplanetes.Models;
 
 namespace Exoplanetes.Services;
@@ -8,16 +9,26 @@ namespace Exoplanetes.Services;
 /// Tracks playtime for games launched through Exoplanetes with 0% idle CPU and ~0 MB idle RAM.
 /// Uses kernel Process.WaitForExitAsync() directly for executable launches. Steam games wait for Steam's own
 /// HKCU\Software\Valve\Steam\Apps\{appid}\Running flag (launchers such as Paradox's can take minutes and wait
-/// for Play), then attach to the game process in game.InstallDir. Other protocol launchers (Epic, Xbox) or
-/// bootstrappers get a bounded 30-second attach window inside game.InstallDir.
+/// for Play), then attach to the game process in game.InstallDir. Other protocol launchers (Xbox) or
+/// bootstrappers get a bounded 30-second attach window inside game.InstallDir; Epic launch links get 5 minutes,
+/// because the Epic Games Launcher may have to start, sign in, sync cloud saves or update the game first.
+/// A session lasts until no process from game.InstallDir is left (bootstrapper, anti-cheat wrapper, game client).
 /// </summary>
-internal static class SessionTracker
+internal static partial class SessionTracker
 {
     private const long MinAutoBackupSessionSeconds = 120;
 
     // Steam can take a while to start, update itself, sign in and run a third-party launcher.
     private static readonly TimeSpan SteamStartTimeout = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan SteamPollInterval = TimeSpan.FromSeconds(2);
+
+    // Looking for the game process in InstallDir after a protocol or bootstrapper launch.
+    private static readonly TimeSpan AttachPollInterval = TimeSpan.FromSeconds(3);
+    private static readonly TimeSpan DefaultAttachTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan EpicAttachTimeout = TimeSpan.FromMinutes(5);
+
+    // After the tracked process exits, how long to look for the next one (bootstrapper -> anti-cheat -> game client).
+    private static readonly TimeSpan FollowOnWindow = TimeSpan.FromSeconds(15);
 
     private static readonly ConcurrentDictionary<string, byte> ActiveSessions =
         new(StringComparer.OrdinalIgnoreCase);
@@ -114,29 +125,21 @@ internal static class SessionTracker
                     return;
                 }
 
-                // If launched via protocol URI (epic://, shell:AppsFolder) or a short bootstrapper,
-                // look briefly (max 30 seconds) for the actual game process running from game.InstallDir.
+                // If launched via protocol URI (Epic launch link, shell:AppsFolder) or a short bootstrapper,
+                // look for the actual game process running from game.InstallDir: up to 30 seconds, or 5 minutes for
+                // Epic, whose launcher may have to start, sign in, sync cloud saves or update the game first.
                 if (!trackedDirect && !string.IsNullOrWhiteSpace(game.InstallDir))
                 {
-                    var childProcess = await WaitForGameProcessInDirAsync(game.InstallDir).ConfigureAwait(false);
+                    var attachWindow = game.Store == StoreKind.Epic ? EpicAttachTimeout : DefaultAttachTimeout;
+                    var childProcess = await WaitForGameProcessInDirAsync(game.InstallDir, attachWindow: attachWindow).ConfigureAwait(false);
                     if (childProcess is not null)
                     {
-                        using (childProcess)
-                        {
-                            sessionStartUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-                            try
-                            {
-                                await childProcess.WaitForExitAsync().ConfigureAwait(false);
-                            }
-                            catch
-                            {
-                                // Ignore exit wait errors.
-                            }
-                        }
+                        sessionStartUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                        var endedUnix = await WaitForGameProcessesToExitAsync(childProcess, game.InstallDir).ConfigureAwait(false);
 
                         if (recordSession)
                         {
-                            RecordAndNotify(game, sessionStartUnix, onSessionRecorded);
+                            RecordAndNotify(game, sessionStartUnix, onSessionRecorded, endedUnix);
                             sessionRecorded = true;
                         }
 
@@ -240,9 +243,10 @@ internal static class SessionTracker
     private static void RecordAndNotify(
         GameEntry game,
         long startedUnix,
-        Action<GameEntry, long, long>? onSessionRecorded)
+        Action<GameEntry, long, long>? onSessionRecorded,
+        long? endedAtUnix = null)
     {
-        var endedUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var endedUnix = endedAtUnix ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var totalTrackedMinutes = LaunchHistory.RecordSessionDuration(game, startedUnix, endedUnix);
         if (totalTrackedMinutes > 0)
         {
@@ -251,31 +255,29 @@ internal static class SessionTracker
     }
 
     /// <summary>
-    /// Bounded attach window: 10 checks spaced 3 seconds apart (30s total). For Steam games
-    /// (<paramref name="steamAppId"/> set) it stops early once Steam says the app is no longer running.
+    /// Bounded attach window: a check every 3 seconds for up to <paramref name="attachWindow"/> (30 s by default).
+    /// For Steam games (<paramref name="steamAppId"/> set) it stops early once Steam says the app is no longer running.
     /// </summary>
-    private static async Task<Process?> WaitForGameProcessInDirAsync(string installDir, string? steamAppId = null)
+    private static async Task<Process?> WaitForGameProcessInDirAsync(
+        string installDir,
+        string? steamAppId = null,
+        TimeSpan? attachWindow = null)
     {
-        string normalizedDir;
-        try
-        {
-            normalizedDir = Path.GetFullPath(installDir)
-                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                + Path.DirectorySeparatorChar;
-        }
-        catch
+        var normalizedDir = NormalizeDirPrefix(installDir);
+        if (normalizedDir is null)
         {
             return null;
         }
 
-        for (int attempt = 0; attempt < 10; attempt++)
+        var attempts = Math.Max(1, (int)Math.Ceiling((attachWindow ?? DefaultAttachTimeout) / AttachPollInterval));
+        for (int attempt = 0; attempt < attempts; attempt++)
         {
             if (steamAppId is not null && attempt > 0 && !SteamLifecycle.IsAppRunning(steamAppId))
             {
                 return null;
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+            await Task.Delay(AttachPollInterval).ConfigureAwait(false);
 
             Process? matched = FindRunningProcessInDir(normalizedDir);
             if (matched is not null)
@@ -285,6 +287,70 @@ internal static class SessionTracker
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Waits for <paramref name="first"/> to exit, then for any other process from <paramref name="installDir"/> that is
+    /// running or starts within a few seconds (a bootstrapper hands over to an anti-cheat wrapper, which starts the
+    /// game client). Returns when the last one exited, in Unix seconds. Disposes every process it waited on.
+    /// </summary>
+    private static async Task<long> WaitForGameProcessesToExitAsync(Process first, string installDir)
+    {
+        var normalizedDir = NormalizeDirPrefix(installDir);
+        var current = first;
+        while (true)
+        {
+            using (current)
+            {
+                try
+                {
+                    await current.WaitForExitAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Ignore exit wait errors.
+                }
+            }
+
+            var endedUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if (normalizedDir is null)
+            {
+                return endedUnix;
+            }
+
+            Process? next = null;
+            var waited = TimeSpan.Zero;
+            while (next is null && waited < FollowOnWindow)
+            {
+                next = FindRunningProcessInDir(normalizedDir);
+                if (next is null)
+                {
+                    await Task.Delay(AttachPollInterval).ConfigureAwait(false);
+                    waited += AttachPollInterval;
+                }
+            }
+
+            if (next is null)
+            {
+                return endedUnix;
+            }
+
+            current = next;
+        }
+    }
+
+    private static string? NormalizeDirPrefix(string installDir)
+    {
+        try
+        {
+            return Path.GetFullPath(installDir)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private static Process? FindRunningProcessInDir(string normalizedDirPrefix)
@@ -310,7 +376,7 @@ internal static class SessionTracker
                     continue;
                 }
 
-                var fileName = proc.MainModule?.FileName;
+                var fileName = GetProcessImagePath(proc.Id);
                 if (!string.IsNullOrEmpty(fileName)
                     && fileName.StartsWith(normalizedDirPrefix, StringComparison.OrdinalIgnoreCase)
                     && !LocalFolderScanner.IsUtilityExecutable(Path.GetFileNameWithoutExtension(fileName)))
@@ -329,4 +395,40 @@ internal static class SessionTracker
 
         return winner;
     }
+
+    private const uint ProcessQueryLimitedInformation = 0x1000;
+
+    /// <summary>
+    /// Full path of a process's exe, asking only for PROCESS_QUERY_LIMITED_INFORMATION. Unlike Process.MainModule this
+    /// also works for games behind anti-cheat (Easy Anti-Cheat, BattlEye) that refuse memory-read access. Null when denied.
+    /// </summary>
+    private static string? GetProcessImagePath(int pid)
+    {
+        using var handle = OpenProcess(ProcessQueryLimitedInformation, false, (uint)pid);
+        if (handle.IsInvalid)
+        {
+            return null;
+        }
+
+        // UTF-16 code units; ushort keeps the buffer blittable for the source-generated P/Invoke.
+        var buffer = new ushort[1024];
+        var size = (uint)buffer.Length;
+        return QueryFullProcessImageNameW(handle, 0, buffer, ref size) && size > 0 && size <= buffer.Length
+            ? new string(MemoryMarshal.Cast<ushort, char>(buffer.AsSpan(0, (int)size)))
+            : null;
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static partial Microsoft.Win32.SafeHandles.SafeProcessHandle OpenProcess(
+        uint desiredAccess,
+        [MarshalAs(UnmanagedType.Bool)] bool inheritHandle,
+        uint processId);
+
+    [LibraryImport("kernel32.dll", SetLastError = true, EntryPoint = "QueryFullProcessImageNameW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool QueryFullProcessImageNameW(
+        Microsoft.Win32.SafeHandles.SafeProcessHandle process,
+        uint flags,
+        [Out] ushort[] exeName,
+        ref uint size);
 }

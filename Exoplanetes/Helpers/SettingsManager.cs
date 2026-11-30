@@ -175,6 +175,15 @@ internal sealed partial class SettingsManager : JsonSettingsManager
             new ChoiceSetSetting.Choice("Normal (steam:// link)", SteamLaunchModeExtensions.NormalValue),
         ]);
 
+    private readonly ChoiceSetSetting _epicLaunchMode = new(
+        Namespaced(nameof(EpicLaunchMode)),
+        "Epic Games launch mode",
+        "Silent: the launch link asks the Epic Games Launcher to stay in the tray. Normal: the plain launch link, which can show the Epic window. Either way the game starts through the launcher (sign-in, updates, cloud saves, anti-cheat).",
+        [
+            new ChoiceSetSetting.Choice("Silent (Epic stays in the tray)", EpicLaunchModeExtensions.SilentValue),
+            new ChoiceSetSetting.Choice("Normal (may show the Epic window)", EpicLaunchModeExtensions.NormalValue),
+        ]);
+
     private readonly ToggleSetting _syncUninstalledOwnedGames = new(
         Namespaced(nameof(SyncUninstalledOwnedGames)),
         "Show owned Steam games that are not installed",
@@ -237,6 +246,7 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     public string IgdbClientId => _igdbClientId.Value ?? string.Empty;
     public string IgdbClientSecret => SecretStore.Get(nameof(IgdbClientSecret));
     public SteamLaunchMode SteamLaunchMode => SteamLaunchModeExtensions.Parse(_steamLaunchMode.Value);
+    public EpicLaunchMode EpicLaunchMode => EpicLaunchModeExtensions.Parse(_epicLaunchMode.Value);
     public bool SyncUninstalledOwnedGames => _syncUninstalledOwnedGames.Value;
     public string SteamWebApiKey => SecretStore.Get(nameof(SteamWebApiKey));
     public bool ShowDetailsPane => _showDetailsPane.Value;
@@ -276,6 +286,7 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         Settings.Add(_igdbClientId);
         Settings.Add(_igdbClientSecret);
         Settings.Add(_steamLaunchMode);
+        Settings.Add(_epicLaunchMode);
         Settings.Add(_syncUninstalledOwnedGames);
         Settings.Add(_steamWebApiKey);
         Settings.Add(_alertRarityEnabled);
@@ -296,6 +307,12 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         else if (string.IsNullOrWhiteSpace(_steamLaunchMode.Value))
         {
             _steamLaunchMode.Value = SteamLaunchModeExtensions.SilentValue;
+            SaveSettings();
+        }
+
+        if (string.IsNullOrWhiteSpace(_epicLaunchMode.Value))
+        {
+            _epicLaunchMode.Value = EpicLaunchModeExtensions.SilentValue;
             SaveSettings();
         }
 
@@ -448,6 +465,13 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     public void SetSteamLaunchMode(SteamLaunchMode mode)
     {
         _steamLaunchMode.Value = mode.ToStorageValue();
+        SaveSettings();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SetEpicLaunchMode(EpicLaunchMode mode)
+    {
+        _epicLaunchMode.Value = mode.ToStorageValue();
         SaveSettings();
         Changed?.Invoke(this, EventArgs.Empty);
     }

@@ -504,6 +504,16 @@ internal sealed partial class GamesPage : DynamicListPage
                 Section = "Manage",
                 Tags = [new Tag("Steam")],
             },
+            new ListItem(new ToggleEpicLaunchModeCommand(_settings))
+            {
+                Title = "Epic Launch Mode: " + _settings.EpicLaunchMode.ToDisplayLabel(),
+                Subtitle = _settings.EpicLaunchMode == EpicLaunchMode.Normal
+                    ? "Plain launch link, which can show the Epic window (Enter to switch to Silent)"
+                    : "Launch link with silent=true, the Epic Games Launcher stays in the tray (Enter to switch to Normal)",
+                Icon = new IconInfo(""),
+                Section = "Manage",
+                Tags = [new Tag(_settings.EpicLaunchMode == EpicLaunchMode.Normal ? "Normal" : "Silent")],
+            },
             new ListItem(new ToggleAutoBackupOnExitCommand(_settings))
             {
                 Title = _settings.AutoBackupOnExit
@@ -720,6 +730,12 @@ internal sealed partial class GamesPage : DynamicListPage
             var alternate = _settings.SteamLaunchMode.IsSilent() ? SteamLaunchMode.Normal : SteamLaunchMode.Silent;
             moreCommands.Add(new CommandContextItem(
                 new LaunchGameCommand(game, _settings, OnGameLaunched, OnSessionRecorded, steamModeOverride: alternate)));
+        }
+        else if (game.Store == StoreKind.Epic)
+        {
+            // The other kind of Epic launch (silent vs showing the launcher) one keystroke away.
+            moreCommands.Add(new CommandContextItem(
+                new LaunchGameCommand(game, _settings, OnGameLaunched, OnSessionRecorded, epicModeOverride: _settings.EpicLaunchMode.Toggle())));
         }
 
         moreCommands.AddRange(new List<IContextItem>(20)
@@ -989,12 +1005,15 @@ internal sealed partial class LaunchGameCommand : InvokableCommand
     private readonly Action<GameEntry, long> _onLaunched;
     private readonly Action<GameEntry, long, long>? _onSessionRecorded;
     private readonly SteamLaunchMode? _steamModeOverride;
+    private readonly EpicLaunchMode? _epicModeOverride;
 
-    public override string Name => _steamModeOverride switch
+    public override string Name => (_steamModeOverride, _epicModeOverride) switch
     {
-        SteamLaunchMode.Normal => "Launch via Steam (normal)",
-        SteamLaunchMode.Silent => "Launch Silently (skip Steam window)",
-        SteamLaunchMode.SilentCloseAfter => "Launch Silently, close Steam after",
+        (SteamLaunchMode.Normal, _) => "Launch via Steam (normal)",
+        (SteamLaunchMode.Silent, _) => "Launch Silently (skip Steam window)",
+        (SteamLaunchMode.SilentCloseAfter, _) => "Launch Silently, close Steam after",
+        (_, EpicLaunchMode.Normal) => "Launch via Epic (show launcher)",
+        (_, EpicLaunchMode.Silent) => "Launch Silently (Epic stays in tray)",
         _ when _game.Store == StoreKind.Steam && !_game.IsInstalled => "Install via Steam",
         _ => _game.RunAsAdmin ? "Launch (Admin)" : "Launch",
     };
@@ -1006,13 +1025,15 @@ internal sealed partial class LaunchGameCommand : InvokableCommand
         SettingsManager settings,
         Action<GameEntry, long> onLaunched,
         Action<GameEntry, long, long>? onSessionRecorded = null,
-        SteamLaunchMode? steamModeOverride = null)
+        SteamLaunchMode? steamModeOverride = null,
+        EpicLaunchMode? epicModeOverride = null)
     {
         _game = game;
         _settings = settings;
         _onLaunched = onLaunched;
         _onSessionRecorded = onSessionRecorded;
         _steamModeOverride = steamModeOverride;
+        _epicModeOverride = epicModeOverride;
     }
 
     public override CommandResult Invoke()
@@ -1034,7 +1055,8 @@ internal sealed partial class LaunchGameCommand : InvokableCommand
             _game,
             trackPlaytimeSession: _settings.TrackPlaytimeSessions,
             onSessionRecorded: _onSessionRecorded,
-            steamLaunchMode: _steamModeOverride ?? _settings.SteamLaunchMode);
+            steamLaunchMode: _steamModeOverride ?? _settings.SteamLaunchMode,
+            epicLaunchMode: _epicModeOverride ?? _settings.EpicLaunchMode);
 
         if (!ok)
         {

@@ -27,6 +27,7 @@ internal sealed class IntegrationsFormPayload
     public string? SteamLaunchMode { get; set; }
     public string? SyncUninstalledOwnedGames { get; set; }
     public string? SteamWebApiKey { get; set; }
+    public string? EpicLaunchMode { get; set; }
 }
 
 internal sealed class IntegrationsFormData
@@ -48,6 +49,7 @@ internal sealed class IntegrationsFormData
     public string SteamLaunchMode { get; set; } = "silent";
     public string SyncUninstalledOwnedGames { get; set; } = "false";
     public string SteamWebApiKey { get; set; } = string.Empty;
+    public string EpicLaunchMode { get; set; } = "silent";
 }
 
 [JsonSerializable(typeof(IntegrationsFormPayload))]
@@ -248,6 +250,22 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
                     "placeholder": "Paste your Steam Web API key (saved encrypted)",
                     "style": "password",
                     "value": "${SteamWebApiKey}"
+                },
+                {
+                    "type": "TextBlock",
+                    "text": "Epic Games",
+                    "weight": "Bolder",
+                    "separator": true
+                },
+                {
+                    "type": "Input.ChoiceSet",
+                    "id": "EpicLaunchMode",
+                    "label": "Epic Games launch mode (games always start through the Epic Games Launcher)",
+                    "value": "${EpicLaunchMode}",
+                    "choices": [
+                        { "title": "Silent: Epic stays in the tray", "value": "silent" },
+                        { "title": "Normal: may show the Epic window", "value": "normal" }
+                    ]
                 }
             ],
             "actions": [
@@ -283,6 +301,7 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
             SteamLaunchMode = _settings.SteamLaunchMode.ToStorageValue(),
             SyncUninstalledOwnedGames = _settings.SyncUninstalledOwnedGames ? "true" : "false",
             SteamWebApiKey = _settings.SteamWebApiKey,
+            EpicLaunchMode = _settings.EpicLaunchMode.ToStorageValue(),
         };
 
         DataJson = JsonSerializer.Serialize(data, IntegrationsFormJsonContext.Default.IntegrationsFormData);
@@ -322,9 +341,12 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
             syncUninstalledOwnedGames: ParseBool(parsed.SyncUninstalledOwnedGames, _settings.SyncUninstalledOwnedGames),
             steamWebApiKey: (parsed.SteamWebApiKey ?? string.Empty).Trim());
 
+        _settings.SetEpicLaunchMode(
+            EpicLaunchModeExtensions.Parse(parsed.EpicLaunchMode ?? _settings.EpicLaunchMode.ToStorageValue()));
+
         _onSaved();
 
-        new ToastStatusMessage("Saved emulator, achievement, IGDB artwork & Steam settings. Run Scan Library (Ctrl+R) to scan newly added emulators.").Show();
+        new ToastStatusMessage("Saved emulator, achievement, IGDB artwork, Steam & Epic settings. Run Scan Library (Ctrl+R) to scan newly added emulators.").Show();
         return CommandResult.GoBack();
     }
 }
