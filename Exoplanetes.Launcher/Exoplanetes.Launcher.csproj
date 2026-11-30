@@ -34,6 +34,21 @@
     <!-- Program.cs owns Main (single instance check before any UI starts). -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
 
+    <!-- Release version shown in the exe's file properties and used by the installer. CI passes -p:Version from the v* tag. -->
+    <Version Condition="'$(Version)' == ''">0.7.0</Version>
+    <Product>Exoplanetes Launcher</Product>
+    <Company>Exoplanetes Contributors</Company>
+    <Copyright>Copyright (c) 2026 Exoplanetes Contributors</Copyright>
+
+    <!--
+      dotnet publish gives one self-contained ExoplanetesLauncher.exe: .NET, the Windows App SDK
+      runtime and resources.pri are all bundled, and native DLLs unpack to %TEMP%\.net on first run.
+    -->
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType Condition="'$(Configuration)' == 'Release'">embedded</DebugType>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -57,4 +72,11 @@
   <ItemGroup>
     <ProjectReference Include="..\Exoplanetes\Exoplanetes.csproj" />
   </ItemGroup>
+
+  <!-- Release publishes ship only the exe: leave the .pdb files of referenced projects and packages out. -->
+  <Target Name="DropPdbsFromReleasePublish" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(Configuration)' == 'Release'">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
 </Project>

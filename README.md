@@ -88,16 +88,22 @@ Prefer not to use Command Palette? `Exoplanetes.Launcher` is a small tray app th
 
 - Press `Ctrl + Alt + Space` (or click the tray icon) to open it. `Esc` goes back or hides it, `Enter` launches, `Ctrl + Enter` runs the item's second action, and every per-game shortcut (`Ctrl + P`, `Ctrl + E`, `Ctrl + R`, ...) works the same as in Command Palette.
 - Tray menu: **Start with Windows**, **Launcher settings** (change the hotkey or keep the window open when it loses focus in `%LOCALAPPDATA%\Exoplanetes\launcher.json`), and **Exit**.
-- Unpackaged, with the Windows App SDK bundled: no MSIX, no Developer Mode and no separate Windows App SDK install. A self-contained publish needs nothing else installed (about 180 MB unpacked, about 70 MB zipped).
+- Unpackaged, with .NET and the Windows App SDK bundled into one `ExoplanetesLauncher.exe` (about 70 MB): no MSIX, no Developer Mode and nothing else to install.
 - The launcher runs unpackaged, so it keeps its own settings and library cache in `%LOCALAPPDATA%\Exoplanetes` and `%APPDATA%\Exoplanetes`, separate from a Command Palette install.
 
-Build and run it:
+Download it from the [latest release](https://github.com/SixEyedVixen/Exoplanetes/releases/latest):
+
+- **ExoplanetesLauncher-Setup-x64.exe** (or `-arm64`): installs for your account only, with no admin prompt, to `%LOCALAPPDATA%\Programs\Exoplanetes Launcher`. It adds a Start menu shortcut, and optionally a desktop shortcut and **Start with Windows**. Uninstall it from **Settings > Apps**.
+- **ExoplanetesLauncher-x64.zip** (or `-arm64`): portable. Unzip anywhere and run `ExoplanetesLauncher.exe`.
+
+The exe is not code-signed, so Windows SmartScreen may warn the first time: choose **More info > Run anyway**.
+
+Build it yourself (one exe in `publish-launcher\win-x64`), and optionally the installer with [Inno Setup 6](https://jrsoftware.org/isinfo.php):
 
 ```powershell
-dotnet publish Exoplanetes.Launcher\Exoplanetes.Launcher.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained -o publish-launcher
-.\publish-launcher\ExoplanetesLauncher.exe
+dotnet publish Exoplanetes.Launcher\Exoplanetes.Launcher.csproj -c Release -p:Platform=x64 -r win-x64 -o publish-launcher\win-x64
+.\publish-launcher\win-x64\ExoplanetesLauncher.exe
+iscc /DArch=x64 /DSourceDir=..\publish-launcher\win-x64 installer\ExoplanetesLauncher.iss
 ```
-
-Use `--self-contained false` instead for a smaller folder (about 100 MB) that needs the .NET 10 Runtime installed.
 
 Parts of the launcher's XAML are adapted from [PowerToys Command Palette](https://github.com/microsoft/PowerToys/tree/main/src/modules/cmdpal) (MIT License, Copyright (c) Microsoft Corporation).

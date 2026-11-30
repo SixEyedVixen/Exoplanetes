@@ -96,6 +96,44 @@ jobs:
           New-Item -ItemType Directory -Force -Path BundleArtifacts | Out-Null
           Compress-Archive -Path "publish-x64\*" -DestinationPath "BundleArtifacts\Exoplanetes-x64-sideload.zip" -Force
 
+      - name: Build standalone launcher (x64 + ARM64 single-file)
+        shell: pwsh
+        run: |
+          # On a v* tag the launcher's version comes from the tag (v0.7.0 -> 0.7.0); otherwise the csproj default.
+          $versionArg = @()
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $versionArg = @("-p:Version=$($env:GITHUB_REF_NAME.Substring(1))") }
+
+          New-Item -ItemType Directory -Force -Path BundleArtifacts | Out-Null
+          foreach ($t in @(@{ Platform = 'x64'; Rid = 'win-x64'; Arch = 'x64' }, @{ Platform = 'ARM64'; Rid = 'win-arm64'; Arch = 'arm64' })) {
+            dotnet publish Exoplanetes.Launcher/Exoplanetes.Launcher.csproj `
+              -c Release `
+              -p:Platform=$($t.Platform) `
+              -r $($t.Rid) `
+              @versionArg `
+              -o "publish-launcher/$($t.Rid)"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            Compress-Archive -Path "publish-launcher/$($t.Rid)/*" -DestinationPath "BundleArtifacts/ExoplanetesLauncher-$($t.Arch).zip" -Force
+          }
+
+      - name: Build launcher installers (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+
+          foreach ($t in @(@{ Rid = 'win-x64'; Arch = 'x64' }, @{ Rid = 'win-arm64'; Arch = 'arm64' })) {
+            & $iscc /Q "/DArch=$($t.Arch)" "/DSourceDir=..\publish-launcher\$($t.Rid)" installer/ExoplanetesLauncher.iss
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -104,6 +142,16 @@ jobs:
             BundleArtifacts/Exoplanetes_Bundle.msixbundle
             BundleArtifacts/Exoplanetes-x64-sideload.zip
 
+      - name: Upload Launcher Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ExoplanetesLauncher
+          path: |
+            BundleArtifacts/ExoplanetesLauncher-Setup-x64.exe
+            BundleArtifacts/ExoplanetesLauncher-Setup-arm64.exe
+            BundleArtifacts/ExoplanetesLauncher-x64.zip
+            BundleArtifacts/ExoplanetesLauncher-arm64.zip
+
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -111,4 +159,8 @@ jobs:
           files: |
             BundleArtifacts/Exoplanetes_Bundle.msixbundle
             BundleArtifacts/Exoplanetes-x64-sideload.zip
+            BundleArtifacts/ExoplanetesLauncher-Setup-x64.exe
+            BundleArtifacts/ExoplanetesLauncher-Setup-arm64.exe
+            BundleArtifacts/ExoplanetesLauncher-x64.zip
+            BundleArtifacts/ExoplanetesLauncher-arm64.zip
           generate_release_notes: true
