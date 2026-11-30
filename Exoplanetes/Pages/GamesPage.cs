@@ -492,21 +492,17 @@ internal sealed partial class GamesPage : DynamicListPage
                     _ => "Silent",
                 })],
                 MoreCommands = [
-                    new CommandContextItem(new ApplySteamLowMemoryPresetCommand()),
-                    new CommandContextItem(new RestoreSteamSettingsBackupCommand()),
+                    new CommandContextItem(SteamUriCommand.OpenFriendsSettings()),
                     new CommandContextItem(SteamUriCommand.OpenDownloads()),
                 ],
             },
-            new ListItem(new ApplySteamLowMemoryPresetCommand())
+            new ListItem(SteamUriCommand.OpenFriendsSettings())
             {
-                Title = "Apply Steam Low-Memory Preset",
-                Subtitle = "With Steam closed: turn off friends sign-in, animated avatars and chat room effects (backs up localconfig.vdf first)",
+                Title = "Open Steam Friends Settings",
+                Subtitle = "To save memory, open the gear icon and turn off \"Sign in to Friends when Steam starts\" and \"Enable animated avatars\", and turn on \"Disable room effects\". Saved to your Steam account.",
                 Icon = new IconInfo(""),
                 Section = "Manage",
                 Tags = [new Tag("Steam")],
-                MoreCommands = [
-                    new CommandContextItem(new RestoreSteamSettingsBackupCommand()),
-                ],
             },
             new ListItem(new ToggleAutoBackupOnExitCommand(_settings))
             {

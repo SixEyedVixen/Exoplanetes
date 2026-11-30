@@ -30,6 +30,13 @@ internal sealed partial class SteamUriCommand : InvokableCommand
     public static SteamUriCommand VerifyFiles(GameEntry game) =>
         new("Verify Game Files (Steam)", $"steam://validate/{game.SourceId}", "");
 
+    /// <summary>
+    /// Steam's Friends window. Steam has no steam:// link to its friends settings dialog (the gear icon there opens it),
+    /// and those settings are saved to the Steam account, not to a local file Exoplanetes could edit.
+    /// </summary>
+    public static SteamUriCommand OpenFriendsSettings() =>
+        new("Open Steam Friends Settings", "steam://open/friends", "");
+
     public static SteamUriCommand Install(GameEntry game) =>
         new("Install via Steam", $"steam://install/{game.SourceId}", "");
 
@@ -81,32 +88,6 @@ internal sealed partial class CycleSteamLaunchModeCommand : InvokableCommand
             SteamLaunchMode.SilentCloseAfter => "Steam launch mode: Silent + close. If Exoplanetes starts Steam for a game, Steam closes again after you stop playing.",
             _ => "Steam launch mode: Silent. Steam games start without the Steam window; Steam stays in the tray.",
         }).Show();
-        return CommandResult.KeepOpen();
-    }
-}
-
-internal sealed partial class ApplySteamLowMemoryPresetCommand : InvokableCommand
-{
-    public override string Name => "Apply Steam Low-Memory Preset";
-    public override IconInfo Icon => new("");
-
-    public override CommandResult Invoke()
-    {
-        var (_, message) = SteamLowMemoryPreset.Apply();
-        new ToastStatusMessage(message).Show();
-        return CommandResult.KeepOpen();
-    }
-}
-
-internal sealed partial class RestoreSteamSettingsBackupCommand : InvokableCommand
-{
-    public override string Name => "Restore Steam Settings Backup";
-    public override IconInfo Icon => new("");
-
-    public override CommandResult Invoke()
-    {
-        var (_, message) = SteamLowMemoryPreset.RestoreBackup();
-        new ToastStatusMessage(message).Show();
         return CommandResult.KeepOpen();
     }
 }
