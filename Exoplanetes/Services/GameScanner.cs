@@ -508,9 +508,18 @@ internal static class GameScanner
             {
                 // Process already gone; live-alerts finds the game by InstallDir instead.
             }
-            AchievementWatcherService.NotifyLiveAlertsGameEvent(game, "start", launchedPid);
+            bool tracked = trackPlaytimeSession || closeSteamAfter;
 
-            if (trackPlaytimeSession || closeSteamAfter)
+            // Live-alerts "start": right away only when the real game pid is known (direct launch) or nothing will
+            // track the session. Otherwise (Steam, Epic, Xbox links) the session tracker sends it once it finds
+            // the game process, so live-alerts doesn't open its Achievements tab while Steam is still starting.
+            bool startNow = !tracked || launchedPid > 0;
+            if (startNow)
+            {
+                AchievementWatcherService.NotifyLiveAlertsGameEvent(game, "start", launchedPid);
+            }
+
+            if (tracked)
             {
                 // Close-after mode needs the session watcher even with playtime tracking off; it then records nothing.
                 SessionTracker.TrackLaunch(
@@ -519,7 +528,8 @@ internal static class GameScanner
                     recorded,
                     trackPlaytimeSession ? onSessionRecorded : null,
                     recordSession: trackPlaytimeSession,
-                    closeSteamAfter: closeSteamAfter);
+                    closeSteamAfter: closeSteamAfter,
+                    liveAlertsStartSent: startNow);
             }
             else
             {

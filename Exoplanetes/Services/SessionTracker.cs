@@ -9,7 +9,8 @@ namespace Exoplanetes.Services;
 /// Tracks playtime for games launched through Exoplanetes with 0% idle CPU and ~0 MB idle RAM.
 /// Uses kernel Process.WaitForExitAsync() directly for executable launches. Steam games wait for Steam's own
 /// HKCU\Software\Valve\Steam\Apps\{appid}\Running flag (launchers such as Paradox's can take minutes and wait
-/// for Play), then attach to the game process in game.InstallDir. Other protocol launchers (Xbox) or
+/// for Play), then attach to the game process in game.InstallDir and follow it (and the processes it hands over to)
+/// until both the last of them exited and Steam cleared the Running flag. Other protocol launchers (Xbox) or
 /// bootstrappers get a bounded 30-second attach window inside game.InstallDir; Epic launch links get 5 minutes,
 /// because the Epic Games Launcher may have to start, sign in, sync cloud saves or update the game first.
 /// A session lasts until no process from game.InstallDir is left (bootstrapper, anti-cheat wrapper, game client).
@@ -39,13 +40,18 @@ internal static partial class SessionTracker
         public volatile bool CloseSteamAfter;
     }
 
+    /// <param name="liveAlertsStartSent">
+    /// True when the caller already told live-alerts the game started (direct launch, real pid known). Otherwise
+    /// the tracker sends "start" once it actually finds the game (with that process's pid). "stop" is always sent once.
+    /// </param>
     public static void TrackLaunch(
         GameEntry game,
         Process? launchedProcess,
         long startedUnix,
         Action<GameEntry, long, long>? onSessionRecorded,
         bool recordSession = true,
-        bool closeSteamAfter = false)
+        bool closeSteamAfter = false,
+        bool liveAlertsStartSent = false)
     {
         var state = new SessionState { CloseSteamAfter = closeSteamAfter };
         if (!ActiveSessions.TryAdd(game.HistoryKey, state))
@@ -85,9 +91,41 @@ internal static partial class SessionTracker
             long sessionStartUnix = startedUnix;
             bool sessionRecorded = false;
             bool steamAppRan = false;
+            bool startSent = liveAlertsStartSent;
+
+            // Live-alerts shows its Achievements tab on "start": send it when the game is really there.
+            void SendStart(Process? attached)
+            {
+                if (startSent)
+                {
+                    return;
+                }
+
+                startSent = true;
+                int pid = 0;
+                try
+                {
+                    pid = attached?.Id ?? 0;
+                }
+                catch
+                {
+                    // Already gone; live-alerts falls back to InstallDir.
+                }
+
+                try
+                {
+                    AchievementWatcherService.NotifyLiveAlertsGameEvent(game, "start", pid);
+                }
+                catch
+                {
+                    // Best effort.
+                }
+            }
+
             try
             {
                 bool trackedDirect = false;
+                long? directEndedUnix = null;
 
                 if (launchedProcess is not null)
                 {
@@ -107,6 +145,32 @@ internal static partial class SessionTracker
                         if (directElapsed >= 8.0)
                         {
                             trackedDirect = true;
+                            directEndedUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                        }
+                    }
+
+                    if (trackedDirect && !string.IsNullOrWhiteSpace(game.InstallDir))
+                    {
+                        // A launcher that ran 8+ s may have handed over to the game: keep timing any process from
+                        // InstallDir that is running or starts within the follow-on window.
+                        var normalizedDir = NormalizeDirPrefix(game.InstallDir);
+                        if (normalizedDir is not null)
+                        {
+                            var next = await ProcessChainWaiter.FindFollowOnAsync(
+                                () => WaitStepFor(FindRunningProcessInDir(normalizedDir)),
+                                Task.Delay,
+                                FollowOnWindow,
+                                AttachPollInterval).ConfigureAwait(false);
+                            if (next is not null)
+                            {
+                                directEndedUnix = await ProcessChainWaiter.WaitForChainAsync(
+                                    next,
+                                    () => WaitStepFor(FindRunningProcessInDir(normalizedDir)),
+                                    static () => DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                                    Task.Delay,
+                                    FollowOnWindow,
+                                    AttachPollInterval).ConfigureAwait(false);
+                            }
                         }
                     }
                 }
@@ -131,30 +195,34 @@ internal static partial class SessionTracker
                         var childProcess = string.IsNullOrWhiteSpace(game.InstallDir)
                             ? null
                             : await WaitForGameProcessInDirAsync(game.InstallDir, game.SourceId).ConfigureAwait(false);
+
+                        long? processesEndedUnix = null;
                         if (childProcess is not null)
                         {
-                            using (childProcess)
-                            {
-                                try
-                                {
-                                    await childProcess.WaitForExitAsync().ConfigureAwait(false);
-                                }
-                                catch
-                                {
-                                    // Ignore exit wait errors.
-                                }
-                            }
+                            SendStart(childProcess);
+
+                            // Game's own launcher -> game client -> crash reporter: follow every process from
+                            // InstallDir, not just the first one.
+                            processesEndedUnix = await WaitForGameProcessesToExitAsync(childProcess, game.InstallDir!).ConfigureAwait(false);
                         }
                         else
                         {
                             // No game process in InstallDir (yet): a launcher is still open, or the game lives
-                            // elsewhere. Track until Steam says the app stopped.
-                            await WaitForSteamAppStopAsync(game.SourceId).ConfigureAwait(false);
+                            // elsewhere. Steam says the app runs, so that is the start; track until Steam says it stopped.
+                            SendStart(null);
                         }
+
+                        // Steam keeps the Running flag while any of the app's processes (also ones outside
+                        // InstallDir) run: the session ends when the last of those stopped.
+                        var steamStoppedUnix = await WaitForSteamAppStopAsync(game.SourceId).ConfigureAwait(false);
+                        var endedUnix = ProcessChainWaiter.SessionEnd(
+                            processesEndedUnix,
+                            steamStoppedUnix,
+                            DateTimeOffset.UtcNow.ToUnixTimeSeconds());
 
                         if (recordSession)
                         {
-                            RecordAndNotify(game, sessionStartUnix, onSessionRecorded);
+                            RecordAndNotify(game, sessionStartUnix, onSessionRecorded, endedUnix);
                             sessionRecorded = true;
                         }
                     }
@@ -171,6 +239,7 @@ internal static partial class SessionTracker
                     var childProcess = await WaitForGameProcessInDirAsync(game.InstallDir, attachWindow: attachWindow).ConfigureAwait(false);
                     if (childProcess is not null)
                     {
+                        SendStart(childProcess);
                         sessionStartUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                         var endedUnix = await WaitForGameProcessesToExitAsync(childProcess, game.InstallDir).ConfigureAwait(false);
 
@@ -186,7 +255,7 @@ internal static partial class SessionTracker
 
                 if (trackedDirect && recordSession)
                 {
-                    RecordAndNotify(game, sessionStartUnix, onSessionRecorded);
+                    RecordAndNotify(game, sessionStartUnix, onSessionRecorded, directEndedUnix);
                     sessionRecorded = true;
                 }
             }
@@ -260,12 +329,23 @@ internal static partial class SessionTracker
         }
     }
 
-    private static async Task WaitForSteamAppStopAsync(string appId)
+    /// <summary>
+    /// Waits until Steam clears the app's Running flag (or Steam itself is gone, so a stale flag can't keep the
+    /// session open). Returns when that was seen, or null when the flag was already clear at the first check.
+    /// </summary>
+    private static async Task<long?> WaitForSteamAppStopAsync(string appId)
     {
-        while (SteamLifecycle.IsAppRunning(appId))
+        if (!SteamLifecycle.IsAppRunning(appId))
+        {
+            return null;
+        }
+
+        while (SteamLifecycle.IsAppRunning(appId) && SteamLifecycle.IsSteamRunning())
         {
             await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
         }
+
+        return DateTimeOffset.UtcNow.ToUnixTimeSeconds();
     }
 
     /// <summary>
@@ -353,49 +433,33 @@ internal static partial class SessionTracker
     /// running or starts within a few seconds (a bootstrapper hands over to an anti-cheat wrapper, which starts the
     /// game client). Returns when the last one exited, in Unix seconds. Disposes every process it waited on.
     /// </summary>
-    private static async Task<long> WaitForGameProcessesToExitAsync(Process first, string installDir)
+    private static Task<long> WaitForGameProcessesToExitAsync(Process first, string installDir)
     {
         var normalizedDir = NormalizeDirPrefix(installDir);
-        var current = first;
-        while (true)
+        return ProcessChainWaiter.WaitForChainAsync(
+            WaitStepFor(first)!,
+            () => normalizedDir is null ? null : WaitStepFor(FindRunningProcessInDir(normalizedDir)),
+            static () => DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            Task.Delay,
+            normalizedDir is null ? TimeSpan.Zero : FollowOnWindow,
+            AttachPollInterval);
+    }
+
+    /// <summary>A "wait for this process to exit, then release it" step, or null for no process.</summary>
+    private static Func<Task>? WaitStepFor(Process? process)
+    {
+        if (process is null)
         {
-            using (current)
-            {
-                try
-                {
-                    await current.WaitForExitAsync().ConfigureAwait(false);
-                }
-                catch
-                {
-                    // Ignore exit wait errors.
-                }
-            }
-
-            var endedUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            if (normalizedDir is null)
-            {
-                return endedUnix;
-            }
-
-            Process? next = null;
-            var waited = TimeSpan.Zero;
-            while (next is null && waited < FollowOnWindow)
-            {
-                next = FindRunningProcessInDir(normalizedDir);
-                if (next is null)
-                {
-                    await Task.Delay(AttachPollInterval).ConfigureAwait(false);
-                    waited += AttachPollInterval;
-                }
-            }
-
-            if (next is null)
-            {
-                return endedUnix;
-            }
-
-            current = next;
+            return null;
         }
+
+        return async () =>
+        {
+            using (process)
+            {
+                await process.WaitForExitAsync().ConfigureAwait(false);
+            }
+        };
     }
 
     private static string? NormalizeDirPrefix(string installDir)
