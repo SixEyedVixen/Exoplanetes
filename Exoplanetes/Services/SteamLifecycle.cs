@@ -272,13 +272,19 @@ internal static class SteamLifecycle
             ? $"{flags} -applaunch {appId}"
             : $"{flags} -applaunch {appId} {args}";
 
-        return new ProcessStartInfo
+        var psi = new ProcessStartInfo
         {
             FileName = steamExe,
             Arguments = arguments,
             UseShellExecute = false,
             WorkingDirectory = steamRoot,
         };
+
+        // If Steam starts here, it and every game or launcher it runs inherit this environment. With
+        // NoDefaultCurrentDirectoryInExePath set (some shells and dev tools set it), launchers that start
+        // "game.exe" from the game folder fail to find it: Paradox's launcher reports "spawn ck3.exe ENOENT".
+        psi.Environment.Remove("NoDefaultCurrentDirectoryInExePath");
+        return psi;
     }
 
     /// <summary>Asks Steam to exit cleanly ("steam.exe -shutdown"). Never kills it.</summary>
