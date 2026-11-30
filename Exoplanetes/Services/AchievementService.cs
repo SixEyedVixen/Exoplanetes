@@ -139,8 +139,14 @@ internal sealed partial class AchievementJsonContext : JsonSerializerContext;
 /// 2) Official Steam local Binary VDF stats (appcache\stats\UserGameStatsSchema_*.bin &amp; UserGameStats_*.bin).
 /// 3) RetroAchievements Web API — strictly enabled ONLY for emulated console/handheld games (StoreKind.IsEmulator()).
 /// </summary>
-internal static class AchievementService
+internal static partial class AchievementService
 {
+    [System.Text.RegularExpressions.GeneratedRegex(@"\bunlocked\s*=\s*true\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex UserStatsUnlockedRegex();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"(?:^|[{,\s])time\s*=\s*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex UserStatsTimeRegex();
+
 
     private static readonly HttpClient SharedHttp = new()
     {
@@ -215,15 +221,11 @@ internal static class AchievementService
         var updates = new Dictionary<string, AchievementSummaryEntry>(StringComparer.OrdinalIgnoreCase);
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        foreach (var game in games)
-        {
-            if (game.Store.IsEmulator())
-            {
-                // Emulators use RetroAchievements lazily (never Steam local/SteamEmu).
-                continue;
-            }
+        // Games with nothing unlocked locally that were never asked about on the Steam Web API.
+        var webCandidates = new List<(GameEntry Game, string AppId)>();
 
-            var snapshot = LoadLocalPcAchievements(game, steamRoot);
+        void Record(GameEntry game, GameAchievementSnapshot? snapshot)
+        {
             if (snapshot is not null && snapshot.TotalCount > 0)
             {
                 updates[game.HistoryKey] = new AchievementSummaryEntry
@@ -233,6 +235,42 @@ internal static class AchievementService
                     Total = snapshot.TotalCount,
                     LastUpdatedUnix = now,
                 };
+            }
+        }
+
+        foreach (var game in games)
+        {
+            if (game.Store.IsEmulator())
+            {
+                // Emulators use RetroAchievements lazily (never Steam local/SteamEmu).
+                continue;
+            }
+
+            var snapshot = LoadLocalPcAchievements(game, steamRoot);
+            Record(game, snapshot);
+
+            if (snapshot is null || snapshot.UnlockedCount == 0)
+            {
+                var appId = ResolveSteamAppId(game);
+                if (!string.IsNullOrWhiteSpace(appId) && !SteamWebAchievementsService.HasCached(appId))
+                {
+                    webCandidates.Add((game, appId));
+                }
+            }
+        }
+
+        // Steam Web fallback: only here (a library scan), only with a saved key, and only once per game.
+        var apiKey = settings.SteamWebApiKey;
+        if (webCandidates.Count > 0 && !string.IsNullOrWhiteSpace(apiKey))
+        {
+            var steamId = SteamLifecycle.GetCurrentSteamId64();
+            if (steamId is { } id)
+            {
+                SteamWebAchievementsService.FetchMissing([.. webCandidates.Select(c => c.AppId)], apiKey, id);
+                foreach (var (game, _) in webCandidates)
+                {
+                    Record(game, LoadLocalPcAchievements(game, steamRoot));
+                }
             }
         }
 
@@ -292,7 +330,7 @@ internal static class AchievementService
             return (localSnapshot, null);
         }
 
-        return (null, "No local Steam stats, Goldberg/GSE/Nemirtingas/RUNE/EMPRESS files, or Achievement Watcher cache found for this game.");
+        return (null, "No local Steam stats, Steam emulator files, Achievement Watcher cache, or saved Steam Web results found for this game. With a Steam Web API key saved, a library scan (Ctrl+R) fetches Steam achievements for games with nothing unlocked locally.");
     }
 
     public static List<AchievementItem>? LoadSchemaForApp(string appId, string? installDir, string? steamRoot)
@@ -383,6 +421,13 @@ internal static class AchievementService
         return null;
     }
 
+    /// <summary>
+    /// Local achievements for one PC game, plus any Steam Web results saved during an earlier library scan.
+    /// No network requests are made here.
+    /// </summary>
+    public static GameAchievementSnapshot? LoadLocalSnapshot(GameEntry game, string? steamRoot)
+        => LoadLocalPcAchievements(game, steamRoot);
+
     private static GameAchievementSnapshot? LoadLocalPcAchievements(GameEntry game, string? steamRoot)
     {
         var appId = ResolveSteamAppId(game);
@@ -394,33 +439,137 @@ internal static class AchievementService
         // 1) Load schema definitions first (needed by CRC32-indexed formats such as SmartSteamEmu stats.bin)
         var schemaItems = LoadSchemaForApp(appId, game.InstallDir, steamRoot);
 
-        // 2) Check Steam Emulator unlock files (Goldberg, GSE, Nemirtingas, RUNE, CODEX, EMPRESS, SmartSteamEmu, SKIDROW, RLD!/3DM, Hoodlum, CreamAPI)
-        var emuUnlock = TryFindSteamEmuUnlocks(appId, game.InstallDir, schemaItems);
-
-        if (emuUnlock is not null)
+        // 2) Every Steam Emulator unlock file for this game is read and combined, so one stale file
+        //    can no longer hide newer unlocks stored in another.
+        var combined = new Dictionary<string, AchievementUnlockState>(StringComparer.OrdinalIgnoreCase);
+        var sources = new List<string>();
+        foreach (var (source, unlocks) in FindSteamEmuUnlocks(appId, game.InstallDir, schemaItems))
         {
-            var items = MergeSchemaAndUnlocks(schemaItems, emuUnlock.Value.Unlocks);
-            int unlockedCount = items.Count(i => i.Unlocked);
-            return new GameAchievementSnapshot
+            CombineUnlocks(combined, unlocks);
+            if (!sources.Contains(source, StringComparer.OrdinalIgnoreCase))
             {
-                Source = emuUnlock.Value.SourceName,
-                UnlockedCount = unlockedCount,
-                TotalCount = items.Count,
-                Items = items,
-            };
-        }
-
-        // 3) Check official Steam local Binary VDF progress (appcache\stats\UserGameStats_<AccountId>_<AppId>.bin)
-        if (!string.IsNullOrEmpty(steamRoot))
-        {
-            var steamSnapshot = TryLoadSteamLocalBinaryAchievements(steamRoot, appId, schemaItems);
-            if (steamSnapshot is not null && steamSnapshot.TotalCount > 0)
-            {
-                return steamSnapshot;
+                sources.Add(source);
             }
         }
 
-        return null;
+        // 3) Official Steam local Binary VDF progress (appcache\stats\UserGameStats_<AccountId>_<AppId>.bin)
+        GameAchievementSnapshot? steamSnapshot = null;
+        if (!string.IsNullOrEmpty(steamRoot))
+        {
+            steamSnapshot = TryLoadSteamLocalBinaryAchievements(steamRoot, appId, schemaItems);
+            if (steamSnapshot is { TotalCount: > 0 })
+            {
+                schemaItems ??= steamSnapshot.Items;
+                var steamUnlocks = UnlocksFromItems(steamSnapshot.Items);
+                if (steamUnlocks.Count > 0)
+                {
+                    CombineUnlocks(combined, steamUnlocks);
+                    sources.Add("Steam Local");
+                }
+            }
+            else
+            {
+                steamSnapshot = null;
+            }
+        }
+
+        // 4) Steam Web results saved by a library scan (only exists when a Steam Web API key was saved
+        //    and nothing was unlocked locally at scan time).
+        var webSnapshot = SteamWebAchievementsService.ReadCached(appId);
+        if (webSnapshot is { Items.Count: > 0 })
+        {
+            schemaItems ??= webSnapshot.Items;
+            var webUnlocks = UnlocksFromItems(webSnapshot.Items);
+            if (webUnlocks.Count > 0)
+            {
+                CombineUnlocks(combined, webUnlocks);
+                sources.Add(SteamWebAchievementsService.SourceName);
+            }
+        }
+
+        if (combined.Count == 0)
+        {
+            // Nothing unlocked anywhere: show Steam's local list (or the saved web list) with everything locked.
+            if (steamSnapshot is not null)
+            {
+                return steamSnapshot;
+            }
+
+            if (webSnapshot is { Items.Count: > 0 })
+            {
+                return BuildSnapshot(SteamWebAchievementsService.SourceName, MergeSchemaAndUnlocks(webSnapshot.Items, combined));
+            }
+
+            return null;
+        }
+
+        var items = MergeSchemaAndUnlocks(schemaItems, combined);
+        if (items.Count == 0)
+        {
+            return null;
+        }
+
+        return BuildSnapshot(sources.Count > 0 ? string.Join(" + ", sources) : "Local", items);
+    }
+
+    private static GameAchievementSnapshot BuildSnapshot(string source, List<AchievementItem> items) => new()
+    {
+        Source = source,
+        UnlockedCount = items.Count(i => i.Unlocked),
+        TotalCount = items.Count,
+        Items = items,
+    };
+
+    private static Dictionary<string, AchievementUnlockState> UnlocksFromItems(IEnumerable<AchievementItem> items)
+    {
+        var result = new Dictionary<string, AchievementUnlockState>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in items)
+        {
+            if (!string.IsNullOrWhiteSpace(item.Id) && (item.Unlocked || item.Progress > 0))
+            {
+                result[item.Id] = new AchievementUnlockState(item.Unlocked, item.UnlockedUnix, item.Progress, item.MaxProgress);
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Folds <paramref name="source"/> into <paramref name="target"/>: unlocked if any source says so,
+    /// the earliest known unlock time, and the highest progress.
+    /// </summary>
+    internal static void CombineUnlocks(
+        Dictionary<string, AchievementUnlockState> target,
+        IReadOnlyDictionary<string, AchievementUnlockState> source)
+    {
+        foreach (var (id, incoming) in source)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                continue;
+            }
+
+            if (!target.TryGetValue(id, out var existing))
+            {
+                target[id] = incoming;
+                continue;
+            }
+
+            bool unlocked = existing.Unlocked || incoming.Unlocked;
+            long? time = null;
+            if (unlocked)
+            {
+                long? a = existing.Unlocked && existing.UnlockedUnix is > 0 ? existing.UnlockedUnix : null;
+                long? b = incoming.Unlocked && incoming.UnlockedUnix is > 0 ? incoming.UnlockedUnix : null;
+                time = a is null ? b : b is null ? a : Math.Min(a.Value, b.Value);
+            }
+
+            target[id] = new AchievementUnlockState(
+                unlocked,
+                time,
+                Math.Max(existing.Progress, incoming.Progress),
+                Math.Max(existing.MaxProgress, incoming.MaxProgress));
+        }
     }
 
     private static string? ResolveSteamAppId(GameEntry game)
@@ -451,6 +600,12 @@ internal static class AchievementService
             Path.Combine(game.InstallDir, "steam_settings", "steam_appid.txt"),
             Path.Combine(game.InstallDir, "Engine", "Binaries", "ThirdParty", "Steamworks", "Steamv157", "Win64", "steam_settings", "steam_appid.txt"),
         ];
+
+        var foundSettingsSchema = FindSteamSettingsSchemaPath(game.InstallDir);
+        if (foundSettingsSchema is not null)
+        {
+            appIdFiles = [.. appIdFiles, Path.Combine(Path.GetDirectoryName(foundSettingsSchema)!, "steam_appid.txt")];
+        }
 
         foreach (var file in appIdFiles)
         {
@@ -520,7 +675,7 @@ internal static class AchievementService
         return null;
     }
 
-    private static (string SourceName, Dictionary<string, AchievementUnlockState> Unlocks)? TryFindSteamEmuUnlocks(
+    private static List<(string SourceName, Dictionary<string, AchievementUnlockState> Unlocks)> FindSteamEmuUnlocks(
         string appId,
         string installDir,
         IReadOnlyList<AchievementItem>? schemaItems)
@@ -600,19 +755,76 @@ internal static class AchievementService
             candidates.Add(("CreamAPI", Path.Combine(installDir, "stats", "CreamAPI.Achievements.cfg")));
         }
 
-        foreach (var (source, path) in candidates)
+        // Same save locations as other launchers use: OnlineFix, RLD!, RLE, Razor1911, CreamAPI and SKIDROW
+        // under the user profile, plus 3DMGAME / ALI213 / SteamData layouts inside the game folder.
+        candidates.Add(("OnlineFix", Path.Combine(publicDocs, "OnlineFix", appId, "Stats", "Achievements.ini")));
+        candidates.Add(("OnlineFix", Path.Combine(publicDocs, "OnlineFix", appId, "Achievements.ini")));
+        candidates.Add(("RLD!", Path.Combine(programData, "RLD!", appId, "achievements.ini")));
+        candidates.Add(("RLE", Path.Combine(appData, "RLE", appId, "achievements.ini")));
+        candidates.Add(("Razor1911", Path.Combine(appData, ".1911", appId, "achievement")));
+        candidates.Add(("CreamAPI", Path.Combine(appData, "CreamAPI", appId, "stats", "CreamAPI.Achievements.cfg")));
+        candidates.Add(("SmartSteamEmu", Path.Combine(appData, "SmartSteamEmu", appId, "User", "Achievements.ini")));
+        candidates.Add(("SKIDROW", Path.Combine(docs, "SKIDROW", appId, "SteamEmu", "UserStats", "achiev.ini")));
+        candidates.Add(("SKIDROW", Path.Combine(docs, "Player", appId, "SteamEmu", "UserStats", "achiev.ini")));
+        candidates.Add(("SKIDROW", Path.Combine(localAppData, "SKIDROW", appId, "SteamEmu", "UserStats", "achiev.ini")));
+
+        // Goldberg / GSE sometimes keep achievements.json one folder deeper (<AppId>\<profile>\achievements.json).
+        foreach (var saveRoot in new[] { Path.Combine(appData, "GSE Saves", appId), Path.Combine(appData, "Goldberg SteamEmu Saves", appId) })
         {
-            if (File.Exists(path))
+            foreach (var sub in EnumerateDirectoriesSafe(saveRoot))
             {
-                var parsed = ParseUnlockFile(path, schemaItems);
-                if (parsed is { Count: > 0 })
-                {
-                    return (source, parsed);
-                }
+                candidates.Add((saveRoot.Contains("GSE Saves", StringComparison.OrdinalIgnoreCase) ? "GSE Fork" : "Goldberg SteamEmu", Path.Combine(sub, "achievements.json")));
             }
         }
 
-        return null;
+        if (!string.IsNullOrWhiteSpace(installDir))
+        {
+            candidates.Add(("Local SteamEmu", Path.Combine(installDir, "SteamData", "user_stats.ini")));
+            foreach (var profile in EnumerateDirectoriesSafe(Path.Combine(installDir, "3DMGAME")))
+            {
+                candidates.Add(("3DM", Path.Combine(profile, "stats", "achievements.ini")));
+            }
+
+            foreach (var profile in EnumerateDirectoriesSafe(Path.Combine(installDir, "Profile")))
+            {
+                candidates.Add(("ALI213", Path.Combine(profile, "Stats", "Achievements.Bin")));
+            }
+        }
+
+        var found = new List<(string SourceName, Dictionary<string, AchievementUnlockState> Unlocks)>();
+        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (source, path) in candidates)
+        {
+            if (!seenPaths.Add(path) || !File.Exists(path))
+            {
+                continue;
+            }
+
+            var parsed = ParseUnlockFile(path, schemaItems);
+            if (parsed is { Count: > 0 })
+            {
+                found.Add((source, parsed));
+            }
+        }
+
+        return found;
+    }
+
+    private static string[] EnumerateDirectoriesSafe(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path))
+        {
+            return [];
+        }
+
+        try
+        {
+            return Directory.GetDirectories(path);
+        }
+        catch
+        {
+            return [];
+        }
     }
 
     public static Dictionary<string, AchievementUnlockState>? ParseUnlockFile(
@@ -635,8 +847,44 @@ internal static class AchievementService
             return ParseSteamEmuAchievementsJson(path);
         }
 
+        if (fileName.Equals("achievement", StringComparison.Ordinal))
+        {
+            var razor = ParseRazor1911(path);
+            return razor.Count > 0 ? razor : null;
+        }
+
         var iniParsed = ParseSteamEmuAchievementsIni(path);
         return iniParsed.Count > 0 ? iniParsed : null;
+    }
+
+    /// <summary>Razor1911 plain-text format: one "&lt;api_name&gt; &lt;0|1&gt; &lt;unix_time&gt;" per line.</summary>
+    internal static Dictionary<string, AchievementUnlockState> ParseRazor1911(string path)
+    {
+        var result = new Dictionary<string, AchievementUnlockState>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (var raw in File.ReadLines(path))
+            {
+                var parts = raw.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2)
+                {
+                    continue;
+                }
+
+                bool unlocked = parts[1] == "1";
+                long? time = unlocked && parts.Length >= 3
+                    && long.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out long t) && t > 0
+                    ? t
+                    : null;
+                result[parts[0]] = new AchievementUnlockState(unlocked, time);
+            }
+        }
+        catch
+        {
+            // Ignore unreadable files.
+        }
+
+        return result;
     }
 
     private static Dictionary<string, AchievementUnlockState>? ParseSteamEmuAchievementsJson(string path)
@@ -832,7 +1080,7 @@ internal static class AchievementService
                     continue;
                 }
 
-                var key = line[..eq].Trim();
+                var key = line[..eq].Trim().Trim('"');
                 var val = line[(eq + 1)..].Trim().Trim('"');
 
                 if (string.Equals(currentSection, "State", StringComparison.OrdinalIgnoreCase))
@@ -851,6 +1099,20 @@ internal static class AchievementService
 
                 if (string.Equals(currentSection, "Achievements", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (val.StartsWith('{'))
+                    {
+                        // SteamData\user_stats.ini: [ACHIEVEMENTS] "<api_name>"={unlocked = true, time = <unix>}
+                        bool inlineUnlocked = UserStatsUnlockedRegex().IsMatch(val);
+                        var timeMatch = UserStatsTimeRegex().Match(val);
+                        long? inlineTime = inlineUnlocked && timeMatch.Success
+                            && long.TryParse(timeMatch.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long it) && it > 0
+                            ? it
+                            : null;
+                        hoodlumAchieved[key] = inlineUnlocked;
+                        hoodlumTimes[key] = inlineTime;
+                        continue;
+                    }
+
                     // Hoodlum / DARKSiDERS: [Achievements] <api_name>=1
                     hoodlumAchieved[key] = ParseIniBoolOrHex(val);
                     continue;
@@ -905,7 +1167,9 @@ internal static class AchievementService
                     || key.Equals("Time", StringComparison.OrdinalIgnoreCase)
                     || key.Equals("HaveAchievedTime", StringComparison.OrdinalIgnoreCase)
                     || key.Equals("HaveHaveAchievedTime", StringComparison.OrdinalIgnoreCase)
-                    || key.Equals("earned_time", StringComparison.OrdinalIgnoreCase))
+                    || key.Equals("earned_time", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("timestamp", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("TimeUnlocked", StringComparison.OrdinalIgnoreCase))
                 {
                     currentTime = ParseIniTimestamp(val);
                 }
@@ -1012,8 +1276,8 @@ internal static class AchievementService
             return null;
         }
 
-        var schemaPath = Path.Combine(installDir, "steam_settings", "achievements.json");
-        if (!File.Exists(schemaPath))
+        var schemaPath = FindSteamSettingsSchemaPath(installDir);
+        if (schemaPath is null)
         {
             return null;
         }
@@ -1071,6 +1335,100 @@ internal static class AchievementService
         {
             return null;
         }
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string? Path, long CheckedTicks)> SteamSettingsLookups =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly TimeSpan SteamSettingsMissRetry = TimeSpan.FromMinutes(10);
+
+    private static readonly HashSet<string> SteamSettingsSkipDirs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git", "audio", "config", "configs", "content", "data", "intermediate", "localization", "logs", "movies",
+        "music", "pak", "paks", "saved", "saves", "shaders", "sound", "sounds", "textures", "videos",
+    };
+
+    /// <summary>
+    /// Finds steam_settings\achievements.json (or coldclient\steam_settings\achievements.json) in the game folder or
+    /// a few levels below it, breadth-first, skipping big asset folders. Results are remembered per folder; a miss is
+    /// re-checked after 10 minutes so newly added files are picked up.
+    /// </summary>
+    internal static string? FindSteamSettingsSchemaPath(string installDir)
+    {
+        if (string.IsNullOrWhiteSpace(installDir))
+        {
+            return null;
+        }
+
+        var now = DateTime.UtcNow.Ticks;
+        if (SteamSettingsLookups.TryGetValue(installDir, out var cached))
+        {
+            if (cached.Path is not null && File.Exists(cached.Path))
+            {
+                return cached.Path;
+            }
+
+            if (cached.Path is null && now - cached.CheckedTicks < SteamSettingsMissRetry.Ticks)
+            {
+                return null;
+            }
+        }
+
+        var found = SearchSteamSettingsSchema(installDir);
+        SteamSettingsLookups[installDir] = (found, now);
+        return found;
+    }
+
+    private static string? SearchSteamSettingsSchema(string installDir)
+    {
+        const int MaxDepth = 4;
+        const int MaxDirectories = 400;
+
+        if (!Directory.Exists(installDir))
+        {
+            return null;
+        }
+
+        // Official Steam installs never ship steam_settings, so only their top folder is checked.
+        var normalizedDir = installDir.Replace('/', '\\');
+        int maxDepth = normalizedDir.Contains("\\steamapps\\common\\", StringComparison.OrdinalIgnoreCase) ? 0 : MaxDepth;
+
+        var level = new List<string> { installDir };
+        int visited = 0;
+        for (int depth = 0; depth <= maxDepth && level.Count > 0; depth++)
+        {
+            var next = new List<string>();
+            foreach (var dir in level)
+            {
+                if (visited++ >= MaxDirectories)
+                {
+                    return null;
+                }
+
+                foreach (var relative in new[] { "steam_settings", Path.Combine("coldclient", "steam_settings") })
+                {
+                    var candidate = Path.Combine(dir, relative, "achievements.json");
+                    if (File.Exists(candidate))
+                    {
+                        return candidate;
+                    }
+                }
+
+                foreach (var sub in EnumerateDirectoriesSafe(dir))
+                {
+                    var name = Path.GetFileName(sub);
+                    if (!SteamSettingsSkipDirs.Contains(name)
+                        && !name.Equals("steam_settings", StringComparison.OrdinalIgnoreCase))
+                    {
+                        next.Add(sub);
+                    }
+                }
+            }
+
+            level = next;
+        }
+
+        return null;
     }
 
     private static List<AchievementItem>? LoadSchemaFromAchievementWatcher(string appId)

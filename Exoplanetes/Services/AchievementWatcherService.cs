@@ -260,6 +260,12 @@ internal static partial class AchievementWatcherService
         AddIfExists(Path.Combine(programData, "Steam"), "RLD!/3DM", true);
         AddIfExists(Path.Combine(localAppData, "SKIDROW"), "SKIDROW", true);
         AddIfExists(Path.Combine(docs, "SKIDROW"), "SKIDROW", true);
+        AddIfExists(Path.Combine(docs, "Player"), "SKIDROW", true);
+        AddIfExists(Path.Combine(publicDocs, "OnlineFix"), "OnlineFix", true);
+        AddIfExists(Path.Combine(programData, "RLD!"), "RLD!", true);
+        AddIfExists(Path.Combine(appData, "RLE"), "RLE", true);
+        AddIfExists(Path.Combine(appData, ".1911"), "Razor1911", true);
+        AddIfExists(Path.Combine(appData, "CreamAPI"), "CreamAPI", true);
 
         var steamRoot = GameUtilitiesService.FindSteamRoot();
         if (!string.IsNullOrEmpty(steamRoot))
@@ -294,6 +300,29 @@ internal static partial class AchievementWatcherService
             Path.Combine(installDir, "Profile", "VALVE", "Stats"),
             Path.Combine(installDir, "stats"),
         ];
+
+        // 3DMGAME\<profile>\stats and ALI213 Profile\<profile>\Stats layouts.
+        foreach (var (parent, leaf) in new[] { (Path.Combine(installDir, "3DMGAME"), "stats"), (Path.Combine(installDir, "Profile"), "Stats") })
+        {
+            try
+            {
+                if (Directory.Exists(parent))
+                {
+                    foreach (var profile in Directory.EnumerateDirectories(parent))
+                    {
+                        var statsDir = Path.Combine(profile, leaf);
+                        if (Directory.Exists(statsDir))
+                        {
+                            TryAddWatcherLocked(statsDir, "Local SteamEmu", recursive: false, enableImmediately, addedWatchers);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore IO errors.
+            }
+        }
 
         foreach (var sub in subDirs)
         {
@@ -373,7 +402,9 @@ internal static partial class AchievementWatcherService
             || name.Equals("achiev.ini", StringComparison.OrdinalIgnoreCase)
             || name.Equals("stats.ini", StringComparison.OrdinalIgnoreCase)
             || name.Equals("Achievements.Bin", StringComparison.OrdinalIgnoreCase)
-            || name.Equals("CreamAPI.Achievements.cfg", StringComparison.OrdinalIgnoreCase))
+            || name.Equals("CreamAPI.Achievements.cfg", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("user_stats.ini", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("achievement", StringComparison.Ordinal))
         {
             return true;
         }
@@ -530,7 +561,9 @@ internal static partial class AchievementWatcherService
 
             if (matchedGame is not null && snapshot.TotalCount > 0)
             {
-                AchievementService.SaveSummary(matchedGame.HistoryKey, snapshot);
+                // The library count combines every source for the game, not just the file that changed.
+                var combined = AchievementService.LoadLocalSnapshot(matchedGame, steamRoot);
+                AchievementService.SaveSummary(matchedGame.HistoryKey, combined is { TotalCount: > 0 } ? combined : snapshot);
             }
 
             var nextMap = new Dictionary<string, BaselineItemState>(snapshot.Items.Count, StringComparer.OrdinalIgnoreCase);

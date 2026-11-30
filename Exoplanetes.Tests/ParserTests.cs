@@ -238,4 +238,121 @@ public sealed class ParserTests : IDisposable
         Assert.Equal([@"C:\ROMs\DS"], EmulatorScanner.ParseTomlKeyStrings(lines, "LastROMFolder"));
         Assert.Empty(EmulatorScanner.ParseTomlKeyStrings(lines, "Missing"));
     }
+
+    [Fact]
+    public void Combined_unlocks_keep_any_unlock_the_earliest_time_and_highest_progress()
+    {
+        var target = new Dictionary<string, AchievementUnlockState>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["A"] = new(true, 200),
+            ["B"] = new(false, null, 3, 10),
+        };
+        var other = new Dictionary<string, AchievementUnlockState>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["a"] = new(true, 100),
+            ["B"] = new(true, 300, 10, 10),
+            ["C"] = new(false, null),
+        };
+
+        AchievementService.CombineUnlocks(target, other);
+
+        Assert.Equal(new AchievementUnlockState(true, 100), target["A"]);
+        Assert.Equal(new AchievementUnlockState(true, 300, 10, 10), target["B"]);
+        Assert.False(target["C"].Unlocked);
+    }
+
+    [Fact]
+    public void Razor1911_text_file_parses_unlocks()
+    {
+        var path = Path.Combine(_temp, "achievement");
+        File.WriteAllText(path, "ACH_ONE 1 1700000000\nACH_TWO 0 0\n");
+
+        var parsed = AchievementService.ParseUnlockFile(path);
+
+        Assert.NotNull(parsed);
+        Assert.Equal(new AchievementUnlockState(true, 1700000000), parsed["ACH_ONE"]);
+        Assert.False(parsed["ACH_TWO"].Unlocked);
+    }
+
+    [Fact]
+    public void User_stats_ini_inline_tables_parse_unlocks()
+    {
+        var path = Path.Combine(_temp, "user_stats.ini");
+        File.WriteAllText(path, """
+            [ACHIEVEMENTS]
+            "ACH_WIN"={unlocked = true, time = 1700000123}
+            "ACH_LOSE"={unlocked = false, time = 0}
+            """);
+
+        var parsed = AchievementService.ParseUnlockFile(path);
+
+        Assert.NotNull(parsed);
+        Assert.Equal(new AchievementUnlockState(true, 1700000123), parsed["ACH_WIN"]);
+        Assert.False(parsed["ACH_LOSE"].Unlocked);
+    }
+
+    [Fact]
+    public void OnlineFix_ini_reads_achieved_and_timestamp()
+    {
+        var path = Path.Combine(_temp, "Achievements.ini");
+        File.WriteAllText(path, """
+            [ACH_FIRST]
+            achieved=true
+            timestamp=1700000456
+            [ACH_SECOND]
+            Achieved=true
+            TimeUnlocked=1700000789
+            """);
+
+        var parsed = AchievementService.ParseUnlockFile(path);
+
+        Assert.NotNull(parsed);
+        Assert.Equal(new AchievementUnlockState(true, 1700000456), parsed["ACH_FIRST"]);
+        Assert.Equal(new AchievementUnlockState(true, 1700000789), parsed["ACH_SECOND"]);
+    }
+
+    [Fact]
+    public void Steam_settings_schema_is_found_in_a_nested_coldclient_folder()
+    {
+        var gameDir = Path.Combine(_temp, "SomeGame");
+        var schemaDir = Path.Combine(gameDir, "Binaries", "Win64", "coldclient", "steam_settings");
+        Directory.CreateDirectory(schemaDir);
+        Directory.CreateDirectory(Path.Combine(gameDir, "Content", "steam_settings"));
+        var schema = Path.Combine(schemaDir, "achievements.json");
+        File.WriteAllText(schema, "[]");
+
+        Assert.Equal(schema, AchievementService.FindSteamSettingsSchemaPath(gameDir));
+    }
+
+    [Fact]
+    public void Steam_web_player_achievements_parse_names_and_unlocks()
+    {
+        const string json = """
+            {"playerstats":{"steamID":"7656","gameName":"Portal","achievements":[
+              {"apiname":"ACH_A","achieved":1,"unlocktime":1700000000,"name":"First","description":"Do it"},
+              {"apiname":"ACH_B","achieved":0,"unlocktime":0,"name":"Second","description":""}
+            ],"success":true}}
+            """;
+
+        var snapshot = SteamWebAchievementsService.ParsePlayerAchievements(json, out var error);
+
+        Assert.Null(error);
+        Assert.NotNull(snapshot);
+        Assert.Equal(1, snapshot.UnlockedCount);
+        Assert.Equal(2, snapshot.TotalCount);
+        Assert.Equal("First", snapshot.Items[0].Name);
+        Assert.Equal(1700000000, snapshot.Items[0].UnlockedUnix);
+        Assert.Null(snapshot.Items[1].UnlockedUnix);
+    }
+
+    [Fact]
+    public void Steam_web_errors_return_no_snapshot_with_the_reason()
+    {
+        var snapshot = SteamWebAchievementsService.ParsePlayerAchievements(
+            """{"playerstats":{"error":"Requested app has no stats","success":false}}""",
+            out var error);
+
+        Assert.Null(snapshot);
+        Assert.Equal("Requested app has no stats", error);
+    }
 }

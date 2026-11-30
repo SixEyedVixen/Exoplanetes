@@ -193,7 +193,7 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     private readonly TextSetting _steamWebApiKey = new(
         Namespaced(nameof(SteamWebApiKey)),
         "Steam Web API key",
-        "From steamcommunity.com/dev/apikey. Used only to list owned games during a scan. Saved encrypted for your Windows account (this box clears after saving).",
+        "From steamcommunity.com/dev/apikey. Used only during a library scan: to list owned games (if turned on above), and to fetch Steam achievements once for games with nothing unlocked locally. Saved encrypted for your Windows account (this box clears after saving).",
         string.Empty);
 
     private readonly ToggleSetting _alertRarityEnabled = new(

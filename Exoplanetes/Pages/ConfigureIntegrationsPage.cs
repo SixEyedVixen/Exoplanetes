@@ -246,7 +246,7 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
                 {
                     "type": "Input.Text",
                     "id": "SteamWebApiKey",
-                    "label": "Steam Web API key (steamcommunity.com/dev/apikey, only used for the owned-games list)",
+                    "label": "Steam Web API key (steamcommunity.com/dev/apikey, used only during Scan Library: owned-games list, and Steam achievements for games with nothing unlocked locally)",
                     "placeholder": "Paste your Steam Web API key (saved encrypted)",
                     "style": "password",
                     "value": "${SteamWebApiKey}"

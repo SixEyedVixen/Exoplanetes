@@ -1156,7 +1156,9 @@ internal sealed partial class ScanLibraryCommand : InvokableCommand
     public override CommandResult Invoke()
     {
         var count = _scanLibrary();
-        var ownedProblem = SteamOwnedGamesService.LastProblem;
+        var ownedProblem = string.Join(
+            " ",
+            new[] { SteamOwnedGamesService.LastProblem, SteamWebAchievementsService.LastProblem }.Where(p => !string.IsNullOrEmpty(p)));
         new ToastStatusMessage(string.Format(
             CultureInfo.InvariantCulture,
             "Scanned game library: {0} game(s) found.{1}",
