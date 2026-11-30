@@ -571,6 +571,33 @@ internal sealed partial class GamesPage : DynamicListPage
             },
         };
 
+        if (UpdateChecker.LatestFound is { } update && UpdateChecker.IsNewer(update.Version, UpdateChecker.CurrentVersion))
+        {
+            items.Insert(0, new ListItem(new OpenUrlCommand(update.ReleaseUrl) { Name = "Open release page" })
+            {
+                Title = $"Exoplanetes {UpdateChecker.FormatVersion(update.Version)} is available",
+                Subtitle = $"You have {UpdateChecker.FormatVersion(UpdateChecker.CurrentVersion)}. Enter opens the release page on GitHub (download the new .msixbundle or zip there).",
+                Icon = new IconInfo(""),
+                Section = "Manage",
+                Tags = [new Tag("Update")],
+            });
+        }
+
+        if (_settings.UpdateCheckMode != UpdateCheckMode.Off)
+        {
+            items.Add(new ListItem(new CheckForUpdatesCommand(ReloadFromCache))
+            {
+                Title = "Check for Updates",
+                Subtitle = $"Ask GitHub for the latest release (you have {UpdateChecker.FormatVersion(UpdateChecker.CurrentVersion)}). Update check: {_settings.UpdateCheckMode.ToDisplayLabel()}.",
+                Icon = new IconInfo(""),
+                Section = "Manage",
+                Tags = [new Tag(_settings.UpdateCheckMode.ToDisplayLabel())],
+                MoreCommands = [
+                    new CommandContextItem(new CycleUpdateCheckModeCommand(_settings)),
+                ],
+            });
+        }
+
         if (_settings.EnableIgdbArtwork)
         {
             items.Insert(5, new ListItem(new FetchMissingIgdbArtworkCommand(_settings, ReloadFromCache))

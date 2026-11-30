@@ -31,7 +31,9 @@ internal static partial class NativeMethods
     internal const uint NIF_ICON = 0x02;
     internal const uint NIF_TIP = 0x04;
     internal const uint NIF_INFO = 0x10;
+    internal const uint NIIF_INFO = 0x01;
     internal const uint NIIF_WARNING = 0x02;
+    internal const int WM_SETTINGCHANGE = 0x001A;
     internal const uint NOTIFYICON_VERSION_4 = 4;
 
     internal const uint MF_STRING = 0x0000;

@@ -56,6 +56,11 @@
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="ExoplanetesLauncher" />
+    <InternalsVisibleTo Include="Exoplanetes.Tests" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(EnableMsixTooling)' == 'true'">
     <ProjectCapability Include="Msix" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools.MSIX">

@@ -25,6 +25,13 @@ public sealed partial class ExoplanetesCommandsProvider : CommandProvider
 
         _gamesPage = new GamesPage(_settingsManager);
 
+        // "Once when opened" update check (the standalone launcher does its own, so it can offer Update now).
+        UpdateChecker.UpdateFound += _ => _gamesPage.ReloadFromCache();
+        if (!UpdateChecker.HostedByLauncher)
+        {
+            UpdateChecker.CheckOnceWhenOpened("extension", _settingsManager.UpdateCheckMode);
+        }
+
         _commands = [
             new CommandItem(_gamesPage)
             {
@@ -60,6 +67,9 @@ public sealed partial class ExoplanetesCommandsProvider : CommandProvider
     }
 
     public override ICommandItem[] TopLevelCommands() => _commands;
+
+    /// <summary>For the standalone launcher's settings window (same settings.json).</summary>
+    internal SettingsManager SettingsManager => _settingsManager;
 
     private static SettingsManager CreateSettings()
     {

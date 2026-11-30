@@ -40,11 +40,15 @@ internal sealed class TrayIcon : IDisposable
     public event Action? Invoked;
 
     public void AddItem(string text, Action action, Func<bool>? isChecked = null, bool isDefault = false)
+        => _menu.Add(new MenuEntry(() => text, action, isChecked, isDefault));
+
+    /// <summary>An item whose text is read each time the menu opens; null text hides it.</summary>
+    public void AddItem(Func<string?> text, Action action, Func<bool>? isChecked = null, bool isDefault = false)
         => _menu.Add(new MenuEntry(text, action, isChecked, isDefault));
 
     public void AddSeparator() => _menu.Add(new MenuEntry(null, null, null, false));
 
-    public void ShowBalloon(string title, string text)
+    public void ShowBalloon(string title, string text, bool warning = true)
     {
         if (!_added)
         {
@@ -54,7 +58,7 @@ internal sealed class TrayIcon : IDisposable
         _data.uFlags = NativeMethods.NIF_INFO;
         _data.szInfoTitle = title;
         _data.szInfo = text;
-        _data.dwInfoFlags = NativeMethods.NIIF_WARNING;
+        _data.dwInfoFlags = warning ? NativeMethods.NIIF_WARNING : NativeMethods.NIIF_INFO;
         NativeMethods.Shell_NotifyIcon(NativeMethods.NIM_MODIFY, ref _data);
         _data.uFlags = NativeMethods.NIF_MESSAGE | NativeMethods.NIF_ICON | NativeMethods.NIF_TIP;
     }
@@ -113,6 +117,12 @@ internal sealed class TrayIcon : IDisposable
                     continue;
                 }
 
+                var text = entry.Text();
+                if (text is null)
+                {
+                    continue;
+                }
+
                 var flags = NativeMethods.MF_STRING;
                 if (entry.IsChecked?.Invoke() == true)
                 {
@@ -124,7 +134,7 @@ internal sealed class TrayIcon : IDisposable
                     flags |= NativeMethods.MF_DEFAULT;
                 }
 
-                NativeMethods.AppendMenu(menu, flags, (nuint)(i + 1), entry.Text);
+                NativeMethods.AppendMenu(menu, flags, (nuint)(i + 1), text);
             }
 
             NativeMethods.GetCursorPos(out var point);
@@ -171,5 +181,5 @@ internal sealed class TrayIcon : IDisposable
         return 0;
     }
 
-    private sealed record MenuEntry(string? Text, Action? Action, Func<bool>? IsChecked, bool IsDefault);
+    private sealed record MenuEntry(Func<string?>? Text, Action? Action, Func<bool>? IsChecked, bool IsDefault);
 }

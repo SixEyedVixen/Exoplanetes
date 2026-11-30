@@ -122,6 +122,26 @@ public sealed partial class MainWindow : Window
         };
     }
 
+    /// <summary>
+    /// Follows a Windows light/dark switch while running: XAML theme, title-bar frame, acrylic tint and the
+    /// light/dark variants of icons (list rows and details are rebuilt).
+    /// </summary>
+    internal void ApplyTheme(bool dark)
+    {
+        IconLoader.IsDarkTheme = dark;
+        RootGrid.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
+        NativeMethods.StyleFrame(Hwnd, dark);
+        SystemBackdrop = new CmdPalAcrylicBackdrop();
+
+        var rootIcon = RootIcon.Icon;
+        RootIcon.Icon = null;
+        RootIcon.Icon = rootIcon;
+        if (_stack.Count > 0)
+        {
+            LoadCurrent();
+        }
+    }
+
     internal void CloseForExit()
     {
         _exiting = true;

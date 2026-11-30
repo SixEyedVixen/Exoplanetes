@@ -214,6 +214,16 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         "After a tracked play session ends, back up that game's save folder (or use Ludusavi when no folder is set and Ludusavi is installed).",
         false);
 
+    private readonly ChoiceSetSetting _updateCheckMode = new(
+        Namespaced(nameof(UpdateCheckMode)),
+        "Check for updates",
+        "Manual: only when you choose Check for Updates in More options. Once when opened: one check of GitHub's latest release when Exoplanetes loads, at most once a day. Off: never. Nothing runs in the background.",
+        [
+            new ChoiceSetSetting.Choice("Manual (Check for Updates in More options)", UpdateCheckModeExtensions.ManualValue),
+            new ChoiceSetSetting.Choice("Once when opened (at most daily)", UpdateCheckModeExtensions.OnceWhenOpenedValue),
+            new ChoiceSetSetting.Choice("Off", UpdateCheckModeExtensions.OffValue),
+        ]);
+
     private readonly ToggleSetting _showDetailsPane = new(
         Namespaced(nameof(ShowDetailsPane)),
         "Show game preview pane",
@@ -253,6 +263,7 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     public bool AlertRarityEnabled => _alertRarityEnabled.Value;
     public bool RetroAchievementsLiveAlerts => _retroAchievementsLiveAlerts.Value;
     public bool AutoBackupOnExit => _autoBackupOnExit.Value;
+    public UpdateCheckMode UpdateCheckMode => UpdateCheckModeExtensions.Parse(_updateCheckMode.Value);
 
     public event EventHandler? Changed;
 
@@ -292,6 +303,7 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         Settings.Add(_alertRarityEnabled);
         Settings.Add(_retroAchievementsLiveAlerts);
         Settings.Add(_autoBackupOnExit);
+        Settings.Add(_updateCheckMode);
         Settings.Add(_showDetailsPane);
 
         var legacyLaunchDirectly = ReadLegacyLaunchDirectly(FilePath);
@@ -409,6 +421,13 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     {
         _alertRarityEnabled.Value = alertRarityEnabled;
         _retroAchievementsLiveAlerts.Value = retroAchievementsLiveAlerts;
+        SaveSettings();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void SetUpdateCheckMode(UpdateCheckMode mode)
+    {
+        _updateCheckMode.Value = mode.ToStorageValue();
         SaveSettings();
         Changed?.Invoke(this, EventArgs.Empty);
     }
