@@ -82,19 +82,21 @@ jobs:
           & $makeappx.FullName bundle /f bundle_mapping.txt /p "BundleArtifacts\Exoplanetes_Bundle.msixbundle" /o
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build x64 Sideloadable ZIP
+      - name: Build x64 + ARM64 Sideloadable ZIPs
         shell: pwsh
         run: |
-          dotnet publish Exoplanetes/Exoplanetes.csproj `
-            -c Release `
-            -p:Platform=x64 `
-            -r win-x64 `
-            --self-contained true `
-            -o publish-x64
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
           New-Item -ItemType Directory -Force -Path BundleArtifacts | Out-Null
-          Compress-Archive -Path "publish-x64\*" -DestinationPath "BundleArtifacts\Exoplanetes-x64-sideload.zip" -Force
+          foreach ($t in @(@{ Platform = 'x64'; Rid = 'win-x64'; Arch = 'x64' }, @{ Platform = 'ARM64'; Rid = 'win-arm64'; Arch = 'arm64' })) {
+            dotnet publish Exoplanetes/Exoplanetes.csproj `
+              -c Release `
+              -p:Platform=$($t.Platform) `
+              -r $($t.Rid) `
+              --self-contained true `
+              -o "publish-$($t.Arch)"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+            Compress-Archive -Path "publish-$($t.Arch)\*" -DestinationPath "BundleArtifacts\Exoplanetes-$($t.Arch)-sideload.zip" -Force
+          }
 
       - name: Build standalone launcher (x64 + ARM64 single-file)
         shell: pwsh
@@ -141,6 +143,7 @@ jobs:
           path: |
             BundleArtifacts/Exoplanetes_Bundle.msixbundle
             BundleArtifacts/Exoplanetes-x64-sideload.zip
+            BundleArtifacts/Exoplanetes-arm64-sideload.zip
 
       - name: Upload Launcher Artifacts
         uses: actions/upload-artifact@v4
@@ -159,6 +162,7 @@ jobs:
           files: |
             BundleArtifacts/Exoplanetes_Bundle.msixbundle
             BundleArtifacts/Exoplanetes-x64-sideload.zip
+            BundleArtifacts/Exoplanetes-arm64-sideload.zip
             BundleArtifacts/ExoplanetesLauncher-Setup-x64.exe
             BundleArtifacts/ExoplanetesLauncher-Setup-arm64.exe
             BundleArtifacts/ExoplanetesLauncher-x64.zip

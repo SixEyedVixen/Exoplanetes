@@ -90,6 +90,30 @@ Add-AppxPackage -Register "$PWD\publish\AppxManifest.xml" -ForceApplicationShutd
 
 4. Open PowerToys Command Palette (`Win + Alt + Space`) and run **Exoplanetes**, then press `Enter` (or `Ctrl + R`) to run your first library scan.
 
+## Building with GitHub Actions
+
+The **Build MSIX Bundle** workflow (`.github/workflows/build-msix.yml`) builds everything for x64 and ARM64 on GitHub's Windows runners. It runs:
+
+- on every push to `main`,
+- when you push a version tag, e.g. `git tag v0.8.0` then `git push origin v0.8.0` (this also creates a GitHub release with all the files below attached), or
+- by hand: **Actions > Build MSIX Bundle > Run workflow**, then pick a branch.
+
+When the run finishes, open it in the **Actions** tab and download the artifacts at the bottom of the page (or take the files from the release, for a tag):
+
+| Artifact | File | What it is |
+| :--- | :--- | :--- |
+| `Exoplanetes-msixbundle` | `Exoplanetes-x64-sideload.zip`, `Exoplanetes-arm64-sideload.zip` | The Command Palette extension, ready to register |
+| `Exoplanetes-msixbundle` | `Exoplanetes_Bundle.msixbundle` | The extension as one x64 + ARM64 MSIX bundle (unsigned) |
+| `ExoplanetesLauncher` | `ExoplanetesLauncher-Setup-x64.exe`, `-arm64.exe` | Standalone launcher installer (Inno Setup) |
+| `ExoplanetesLauncher` | `ExoplanetesLauncher-x64.zip`, `-arm64.zip` | Standalone launcher, portable single exe |
+
+Installing each one:
+
+- **Extension (sideload zip):** turn on **Developer Mode**, unzip to a folder you keep (for example `%LOCALAPPDATA%\Programs\Exoplanetes`), then run `Add-AppxPackage -Register "<folder>\AppxManifest.xml" -ForceApplicationShutdown`. To update, unzip the new version over the same folder and run the same command again; settings and the library cache are kept. Then reopen Command Palette (or restart PowerToys) so it loads the new version.
+- **Extension (msixbundle):** the bundle is not signed, so Windows installs it only after you sign it with a certificate your PC trusts, whose subject matches `Publisher` in `Package.appxmanifest` (`signtool sign /fd SHA256 /f <your.pfx> Exoplanetes_Bundle.msixbundle`). Then double-click it or run `Add-AppxPackage Exoplanetes_Bundle.msixbundle`. The sideload zip is the simpler route.
+- **Launcher setup:** run `ExoplanetesLauncher-Setup-x64.exe` (or `-arm64`). No admin needed.
+- **Launcher zip:** unzip anywhere and run `ExoplanetesLauncher.exe`.
+
 ## Optional: Standalone Launcher (no PowerToys)
 
 Prefer not to use Command Palette? `Exoplanetes.Launcher` is a small tray app that opens the same Exoplanetes pages in its own window. It is built with WinUI 3, like Command Palette, and copies Command Palette's layout and styles: acrylic backdrop, search bar with back button and page icon, game list with icons and tags, details card, command bar with key hints, and the **More** menu (`Ctrl + K`) with its own search box. The PowerToys extension stays the main way to use Exoplanetes; the launcher is just an alternative.
