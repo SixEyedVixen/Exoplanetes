@@ -768,6 +768,17 @@ internal static partial class AchievementService
         candidates.Add(("SKIDROW", Path.Combine(docs, "Player", appId, "SteamEmu", "UserStats", "achiev.ini")));
         candidates.Add(("SKIDROW", Path.Combine(localAppData, "SKIDROW", appId, "SteamEmu", "UserStats", "achiev.ini")));
 
+        // Portable Goldberg / GSE releases (local_save.txt or configs.user.ini local_save_path) keep saves in the game folder.
+        foreach (var portableRoot in FindPortableSaveRoots(installDir))
+        {
+            candidates.Add(("GSE Portable", Path.Combine(portableRoot, appId, "achievements.json")));
+            candidates.Add(("GSE Portable", Path.Combine(portableRoot, "achievements.json")));
+            foreach (var sub in EnumerateDirectoriesSafe(Path.Combine(portableRoot, appId)))
+            {
+                candidates.Add(("GSE Portable", Path.Combine(sub, "achievements.json")));
+            }
+        }
+
         // Goldberg / GSE sometimes keep achievements.json one folder deeper (<AppId>\<profile>\achievements.json).
         foreach (var saveRoot in new[] { Path.Combine(appData, "GSE Saves", appId), Path.Combine(appData, "Goldberg SteamEmu Saves", appId) })
         {
@@ -808,6 +819,113 @@ internal static partial class AchievementService
         }
 
         return found;
+    }
+
+    /// <summary>
+    /// Save folders of portable Goldberg / GSE releases: the folder named in local_save.txt (beside the steam_api
+    /// DLL or inside steam_settings) or in steam_settings\configs.user.ini "local_save_path", resolved against the
+    /// folder that holds steam_settings. Returns only folders that exist.
+    /// </summary>
+    internal static List<string> FindPortableSaveRoots(string? installDir)
+    {
+        var roots = new List<string>();
+        if (string.IsNullOrWhiteSpace(installDir) || !Directory.Exists(installDir))
+        {
+            return roots;
+        }
+
+        var baseDirs = new List<string> { installDir };
+        var schemaPath = FindSteamSettingsSchemaPath(installDir);
+        if (schemaPath is not null)
+        {
+            var settingsDir = Path.GetDirectoryName(schemaPath)!;
+            var owner = Path.GetDirectoryName(settingsDir);
+            if (!string.IsNullOrEmpty(owner))
+            {
+                baseDirs.Add(owner);
+            }
+        }
+
+        void AddRoot(string baseDir, string? value)
+        {
+            var trimmed = value?.Trim().Trim('"').Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                return;
+            }
+
+            try
+            {
+                var full = Path.GetFullPath(Path.IsPathRooted(trimmed) ? trimmed : Path.Combine(baseDir, trimmed));
+                if (Directory.Exists(full) && !roots.Contains(full, StringComparer.OrdinalIgnoreCase))
+                {
+                    roots.Add(full);
+                }
+            }
+            catch
+            {
+                // Ignore malformed paths.
+            }
+        }
+
+        foreach (var baseDir in baseDirs.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var settingsDir = Path.Combine(baseDir, "steam_settings");
+            foreach (var txt in new[] { Path.Combine(baseDir, "local_save.txt"), Path.Combine(settingsDir, "local_save.txt") })
+            {
+                if (!File.Exists(txt))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    var line = File.ReadLines(txt).FirstOrDefault(l => !string.IsNullOrWhiteSpace(l));
+                    if (string.IsNullOrWhiteSpace(line))
+                    {
+                        // An empty local_save.txt means "save next to the game"; check the usual folder names.
+                        foreach (var name in new[] { "local_save", "saves", "SAVE" })
+                        {
+                            AddRoot(baseDir, name);
+                        }
+                    }
+                    else
+                    {
+                        AddRoot(baseDir, line);
+                    }
+                }
+                catch
+                {
+                    // Ignore unreadable files.
+                }
+            }
+
+            var userIni = Path.Combine(settingsDir, "configs.user.ini");
+            if (File.Exists(userIni))
+            {
+                try
+                {
+                    foreach (var raw in File.ReadLines(userIni))
+                    {
+                        var line = raw.Trim();
+                        if (line.StartsWith("local_save_path", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var eq = line.IndexOf('=', StringComparison.Ordinal);
+                            if (eq > 0)
+                            {
+                                AddRoot(baseDir, line[(eq + 1)..]);
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                    // Ignore unreadable files.
+                }
+            }
+        }
+
+        return roots;
     }
 
     private static string[] EnumerateDirectoriesSafe(string path)

@@ -286,6 +286,17 @@ internal static partial class AchievementWatcherService
             return;
         }
 
+        // Portable Goldberg / GSE save folders (local_save.txt / local_save_path) inside or next to the game folder.
+        foreach (var portableRoot in AchievementService.FindPortableSaveRoots(installDir))
+        {
+            // Never watch the whole game folder recursively (local_save.txt containing ".").
+            bool isGameFolder = string.Equals(
+                portableRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                Path.GetFullPath(installDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase);
+            TryAddWatcherLocked(portableRoot, "GSE Portable", recursive: !isGameFolder, enableImmediately, addedWatchers);
+        }
+
         // Only watch small local achievement subfolders or top-level InstallDir when local achievements.json exists.
         if (File.Exists(Path.Combine(installDir, "achievements.json")))
         {

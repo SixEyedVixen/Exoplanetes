@@ -355,4 +355,22 @@ public sealed class ParserTests : IDisposable
         Assert.Null(snapshot);
         Assert.Equal("Requested app has no stats", error);
     }
+
+    [Fact]
+    public void Portable_gse_save_folders_come_from_local_save_txt_and_configs_user_ini()
+    {
+        var gameDir = Path.Combine(_temp, "PortableGame");
+        var settingsDir = Path.Combine(gameDir, "steam_settings");
+        Directory.CreateDirectory(settingsDir);
+        File.WriteAllText(Path.Combine(settingsDir, "achievements.json"), "[]");
+        File.WriteAllText(Path.Combine(gameDir, "local_save.txt"), "MySaves\n");
+        File.WriteAllText(Path.Combine(settingsDir, "configs.user.ini"), "[user::saves]\nlocal_save_path=./OtherSaves\n");
+        Directory.CreateDirectory(Path.Combine(gameDir, "MySaves", "480"));
+        Directory.CreateDirectory(Path.Combine(gameDir, "OtherSaves"));
+
+        var roots = AchievementService.FindPortableSaveRoots(gameDir);
+
+        Assert.Contains(Path.Combine(gameDir, "MySaves"), roots);
+        Assert.Contains(Path.Combine(gameDir, "OtherSaves"), roots);
+    }
 }
