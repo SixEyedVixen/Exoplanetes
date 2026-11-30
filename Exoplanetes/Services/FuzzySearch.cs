@@ -63,7 +63,7 @@ internal sealed class SearchableGameMetadata
 /// <summary>
 /// Lightweight span-based fuzzy and acronym matcher with store, emulator, pin, and completion-status prefixes
 /// (steam:, epic:, gog:, xbox:, quiver:, emu:, retroarch:, dolphin:, pcsx2:, rpcs3:, ppsspp:, ryujinx:, azahar:, mgba:,
-/// local:, manual:, pinned:, playing:, completed:, backlog:, onhold:, dropped:, status:, installed:, uninstalled:)
+/// duckstation:, cemu:, xenia:, melonds:, shadps4:, local:, manual:, pinned:, playing:, completed:, backlog:, onhold:, dropped:, status:, installed:, uninstalled:)
 /// and achievement-progress prefixes (ach:, near:, perfect: / 100%:).
 /// </summary>
 internal static class FuzzySearch
@@ -224,6 +224,36 @@ internal static class FuzzySearch
             if (TryConsumePrefix(token, "mgba:", out rest) || TryConsumePrefix(token, "gba:", out rest))
             {
                 storeFilter = StoreKind.Mgba;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "duckstation:", out rest) || TryConsumePrefix(token, "ps1:", out rest) || TryConsumePrefix(token, "psx:", out rest))
+            {
+                storeFilter = StoreKind.DuckStation;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "cemu:", out rest) || TryConsumePrefix(token, "wiiu:", out rest))
+            {
+                storeFilter = StoreKind.Cemu;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "xenia:", out rest) || TryConsumePrefix(token, "x360:", out rest))
+            {
+                storeFilter = StoreKind.Xenia;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "melonds:", out rest) || TryConsumePrefix(token, "nds:", out rest))
+            {
+                storeFilter = StoreKind.MelonDs;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "shadps4:", out rest) || TryConsumePrefix(token, "ps4:", out rest))
+            {
+                storeFilter = StoreKind.ShadPs4;
                 AddIfNotEmpty(terms, rest);
                 continue;
             }

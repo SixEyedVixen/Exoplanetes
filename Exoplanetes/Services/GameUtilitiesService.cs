@@ -118,6 +118,44 @@ internal static class GameUtilitiesService
                     return mgbaDir;
                 }
                 break;
+
+            case StoreKind.DuckStation:
+                if (FirstExistingDir(
+                    CombineIfValid(emuDir, "screenshots"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DuckStation", "screenshots"),
+                    Path.Combine(docs, "DuckStation", "screenshots")) is { } duckDir)
+                {
+                    return duckDir;
+                }
+                break;
+
+            case StoreKind.Cemu:
+                if (FirstExistingDir(
+                    CombineIfValid(emuDir, "screenshots"),
+                    CombineIfValid(emuDir, "portable", "screenshots"),
+                    Path.Combine(appData, "Cemu", "screenshots")) is { } cemuDir)
+                {
+                    return cemuDir;
+                }
+                break;
+
+            case StoreKind.Xenia:
+                if (FirstExistingDir(
+                    CombineIfValid(emuDir, "screenshots"),
+                    Path.Combine(docs, "Xenia", "screenshots")) is { } xeniaDir)
+                {
+                    return xeniaDir;
+                }
+                break;
+
+            case StoreKind.ShadPs4:
+                if (FirstExistingDir(
+                    CombineIfValid(emuDir, "user", "screenshots"),
+                    Path.Combine(appData, "shadPS4", "screenshots")) is { } shadDir)
+                {
+                    return shadDir;
+                }
+                break;
         }
 
         // 4) Per-game local "screenshots" subfolder

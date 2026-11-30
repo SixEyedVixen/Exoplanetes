@@ -379,11 +379,16 @@ internal sealed partial class BulkManageGamesPage : DynamicListPage
         StoreKind.Ryujinx => 8,
         StoreKind.Azahar => 9,
         StoreKind.Mgba => 10,
-        StoreKind.Steam => 11,
-        StoreKind.Epic => 12,
-        StoreKind.Gog => 13,
-        StoreKind.Xbox => 14,
-        _ => 15,
+        StoreKind.DuckStation => 11,
+        StoreKind.Cemu => 12,
+        StoreKind.Xenia => 13,
+        StoreKind.MelonDs => 14,
+        StoreKind.ShadPs4 => 15,
+        StoreKind.Steam => 16,
+        StoreKind.Epic => 17,
+        StoreKind.Gog => 18,
+        StoreKind.Xbox => 19,
+        _ => 20,
     };
 
     private sealed record IndexedBulkEntry(

@@ -1555,6 +1555,9 @@ internal static class AchievementService
             StoreKind.Pcsx2 => 21, // PlayStation 2
             StoreKind.Ppsspp => 41, // PSP
             StoreKind.Azahar => 62, // Nintendo 3DS (if supported)
+            StoreKind.DuckStation => 12, // PlayStation
+            StoreKind.MelonDs => ext == ".dsi" ? 78 : 18, // Nintendo DSi / DS
+            // Cemu (Wii U), Xenia (Xbox 360) and shadPS4 (PS4): no RetroAchievements support.
             StoreKind.Mgba => ext switch
             {
                 ".gb" => 4,

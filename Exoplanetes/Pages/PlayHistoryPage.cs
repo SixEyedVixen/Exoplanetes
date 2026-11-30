@@ -457,6 +457,11 @@ internal sealed partial class PlayHistoryPage : DynamicListPage
             "ryujinx" => StoreKind.Ryujinx,
             "azahar" => StoreKind.Azahar,
             "mgba" => StoreKind.Mgba,
+            "duckstation" => StoreKind.DuckStation,
+            "cemu" => StoreKind.Cemu,
+            "xenia" => StoreKind.Xenia,
+            "melonds" => StoreKind.MelonDs,
+            "shadps4" => StoreKind.ShadPs4,
             "manual" => StoreKind.Manual,
             _ => StoreKind.Local,
         };

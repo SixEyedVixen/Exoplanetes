@@ -123,14 +123,14 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
                 },
                 {
                     "type": "TextBlock",
-                    "text": "Auto-detect ROMs across 8 emulators (RetroArch, Dolphin, PCSX2, RPCS3, PPSSPP, Ryujinx, Azahar, mGBA), read local Steam/SteamEmu achievements, optionally enable RetroAchievements for emulators only, and toggle IGDB artwork downloads. Saving never scans drives automatically.",
+                    "text": "Auto-detect ROMs across 13 emulators (RetroArch, Dolphin, PCSX2, RPCS3, PPSSPP, Ryujinx/Ryubing, Azahar, mGBA, DuckStation, Cemu, Xenia, melonDS, shadPS4), read local Steam/SteamEmu achievements, optionally enable RetroAchievements for emulators only, and toggle IGDB artwork downloads. Saving never scans drives automatically.",
                     "wrap": true,
                     "isSubtle": true
                 },
                 {
                     "type": "Input.Toggle",
                     "id": "ScanEmulators",
-                    "title": "Scan Console & Handheld Emulators (RetroArch, Dolphin, PCSX2, RPCS3, PPSSPP, Ryujinx, Azahar, mGBA)",
+                    "title": "Scan Console & Handheld Emulators (RetroArch, Dolphin, PCSX2, RPCS3, PPSSPP, Ryujinx, Azahar, mGBA, DuckStation, Cemu, Xenia, melonDS, shadPS4)",
                     "value": "${ScanEmulators}"
                 },
                 {

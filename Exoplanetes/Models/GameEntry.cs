@@ -17,6 +17,11 @@ internal enum StoreKind
     Ryujinx,
     Azahar,
     Mgba,
+    DuckStation,
+    Cemu,
+    Xenia,
+    MelonDs,
+    ShadPs4,
 }
 
 internal static class StoreKindExtensions
@@ -29,7 +34,12 @@ internal static class StoreKindExtensions
         StoreKind.Ppsspp or
         StoreKind.Ryujinx or
         StoreKind.Azahar or
-        StoreKind.Mgba;
+        StoreKind.Mgba or
+        StoreKind.DuckStation or
+        StoreKind.Cemu or
+        StoreKind.Xenia or
+        StoreKind.MelonDs or
+        StoreKind.ShadPs4;
 }
 
 internal enum GameCompletionStatus
@@ -131,6 +141,11 @@ internal sealed record GameEntry(
         StoreKind.Ryujinx => "Ryujinx",
         StoreKind.Azahar => "Azahar",
         StoreKind.Mgba => "mGBA",
+        StoreKind.DuckStation => "DuckStation",
+        StoreKind.Cemu => "Cemu",
+        StoreKind.Xenia => "Xenia",
+        StoreKind.MelonDs => "melonDS",
+        StoreKind.ShadPs4 => "shadPS4",
         _ => "Game",
     };
 

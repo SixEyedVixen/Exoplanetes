@@ -49,7 +49,7 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     private readonly ToggleSetting _scanEmulators = new(
         Namespaced(nameof(ScanEmulators)),
         "Scan Console & Handheld Emulators",
-        "Discover ROMs and direct-launch targets from RetroArch, Dolphin, PCSX2, RPCS3, PPSSPP, Ryujinx, Azahar, and mGBA.",
+        "Discover ROMs and direct-launch targets from RetroArch, Dolphin, PCSX2, RPCS3, PPSSPP, Ryujinx/Ryubing, Azahar, mGBA, DuckStation, Cemu, Xenia, melonDS, and shadPS4.",
         true);
 
     private readonly TextSetting _emulatorRomMappings = new(

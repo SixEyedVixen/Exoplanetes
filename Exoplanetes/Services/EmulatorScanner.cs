@@ -43,7 +43,8 @@ internal sealed partial class EmulatorJsonContext : JsonSerializerContext;
 
 /// <summary>
 /// Discovers console &amp; handheld ROMs from installed/portable emulators and custom ROM mappings,
-/// and builds direct-boot command lines for RetroArch, Dolphin, PCSX2, RPCS3, PPSSPP, Ryujinx, Azahar, and mGBA.
+/// and builds direct-boot command lines for RetroArch, Dolphin, PCSX2, RPCS3, PPSSPP, Ryujinx (and forks such as Ryubing),
+/// Azahar, mGBA, DuckStation, Cemu, Xenia / Xenia Canary, melonDS, and shadPS4.
 /// Only runs during an explicit manual Library Scan (Ctrl+R).
 /// </summary>
 internal static class EmulatorScanner
@@ -56,6 +57,10 @@ internal static class EmulatorScanner
     private static readonly string[] RyujinxExtensions = [".nsp", ".xci", ".nca", ".nro"];
     private static readonly string[] AzaharExtensions = [".cci", ".3ds", ".cxi", ".cia", ".app"];
     private static readonly string[] MgbaExtensions = [".gba", ".gbc", ".gb", ".zip"];
+    private static readonly string[] DuckStationExtensions = [".cue", ".chd", ".pbp", ".ecm", ".mds", ".iso", ".img"];
+    private static readonly string[] CemuImageExtensions = [".wua", ".wud", ".wux"];
+    private static readonly string[] XeniaExtensions = [".iso", ".xex", ".zar"];
+    private static readonly string[] MelonDsExtensions = [".nds", ".dsi", ".srl"];
     private static readonly string[] RetroArchExtensions = [".nes", ".sfc", ".smc", ".z64", ".n64", ".v64", ".gba", ".gbc", ".gb", ".nds", ".md", ".gen", ".sms", ".gg", ".32x", ".fds", ".lnx", ".a78", ".a26", ".cue", ".chd", ".iso", ".pbp", ".pce", ".zip", ".7z"];
 
     public static IReadOnlyList<GameEntry> Scan(SettingsManager settings)
@@ -79,6 +84,11 @@ internal static class EmulatorScanner
             ScanRyujinx(customMappings, results, seenKeys);
             ScanAzahar(customMappings, results, seenKeys);
             ScanMgba(customMappings, results, seenKeys);
+            ScanDuckStation(customMappings, results, seenKeys);
+            ScanCemu(customMappings, results, seenKeys);
+            ScanXenia(customMappings, results, seenKeys);
+            ScanMelonDs(customMappings, results, seenKeys);
+            ScanShadPs4(customMappings, results, seenKeys);
         }
         catch
         {
@@ -142,6 +152,28 @@ internal static class EmulatorScanner
             case StoreKind.Ryujinx:
             case StoreKind.Azahar:
             case StoreKind.Mgba:
+            case StoreKind.MelonDs:
+            case StoreKind.Xenia:
+                argList.Add(romPath);
+                break;
+
+            case StoreKind.DuckStation:
+                // -batch: exit when the game is closed (so the session ends with it). Everything after "--" is the
+                // boot path, so extra arguments go before it.
+                argList.Add("-batch");
+                argList.AddRange(extraArgs);
+                extraArgs.Clear();
+                argList.Add("--");
+                argList.Add(romPath);
+                break;
+
+            case StoreKind.Cemu:
+                argList.Add("-g");
+                argList.Add(romPath);
+                break;
+
+            case StoreKind.ShadPs4:
+                argList.Add("-g");
                 argList.Add(romPath);
                 break;
         }
@@ -714,8 +746,12 @@ internal static class EmulatorScanner
             mappings.Select(m => m.ExePath),
             "Ryujinx.exe",
             Path.Combine(pf, "Ryujinx", "Ryujinx.exe"),
+            Path.Combine(pf, "Ryubing", "Ryujinx.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Ryujinx", "Ryujinx.exe"),
             @"C:\Emulators\Ryujinx\Ryujinx.exe",
-            @"C:\Ryujinx\Ryujinx.exe");
+            @"C:\Emulators\Ryubing\Ryujinx.exe",
+            @"C:\Ryujinx\Ryujinx.exe",
+            @"C:\Ryubing\Ryujinx.exe");
 
         if (string.IsNullOrEmpty(exePath))
         {
@@ -869,6 +905,693 @@ internal static class EmulatorScanner
         }
     }
 
+    /// <summary>
+    /// DuckStation (PS1): settings.ini [GameList] Paths (top folder) and RecursivePaths (sub folders too), in the
+    /// user directory: next to the exe when portable.txt is there, else %LOCALAPPDATA%\DuckStation or the older
+    /// Documents\DuckStation. Covers come from the user directory's covers folder.
+    /// </summary>
+    private static void ScanDuckStation(
+        List<CustomMapping> customMappings,
+        List<GameEntry> results,
+        HashSet<string> seenKeys)
+    {
+        var mappings = customMappings.Where(m => m.Emulator == StoreKind.DuckStation).ToList();
+        var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var exeName = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture == System.Runtime.InteropServices.Architecture.Arm64
+            ? "duckstation-qt-ARM64-ReleaseLTCG.exe"
+            : "duckstation-qt-x64-ReleaseLTCG.exe";
+
+        var exePath = FindExecutable(
+            mappings.Select(m => m.ExePath),
+            exeName,
+            Path.Combine(localAppData, "Programs", "DuckStation", exeName),
+            Path.Combine(localAppData, "DuckStation", exeName),
+            Path.Combine(pf, "DuckStation", exeName),
+            Path.Combine(@"C:\Emulators\DuckStation", exeName),
+            Path.Combine(@"C:\DuckStation", exeName));
+
+        if (string.IsNullOrEmpty(exePath))
+        {
+            return;
+        }
+
+        var emuDir = Path.GetDirectoryName(exePath) ?? string.Empty;
+        var userDirs = new List<string>(3);
+        if (File.Exists(Path.Combine(emuDir, "portable.txt")))
+        {
+            userDirs.Add(emuDir);
+        }
+
+        userDirs.Add(Path.Combine(localAppData, "DuckStation"));
+        userDirs.Add(Path.Combine(docs, "DuckStation"));
+
+        var topDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var recursiveDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string? coverDir = null;
+        foreach (var userDir in userDirs)
+        {
+            var ini = Path.Combine(userDir, "settings.ini");
+            if (!File.Exists(ini))
+            {
+                continue;
+            }
+
+            foreach (var dir in ReadIniSectionValues(ini, "GameList", "Paths"))
+            {
+                topDirs.Add(dir);
+            }
+
+            foreach (var dir in ReadIniSectionValues(ini, "GameList", "RecursivePaths"))
+            {
+                recursiveDirs.Add(dir);
+            }
+
+            coverDir ??= FirstExistingDirectory(Path.Combine(userDir, "covers"));
+        }
+
+        foreach (var map in mappings)
+        {
+            recursiveDirs.Add(map.RomFolder);
+        }
+
+        foreach (var dir in recursiveDirs)
+        {
+            ScanRomDirectory(StoreKind.DuckStation, exePath, dir, DuckStationExtensions, null, coverDir, results, seenKeys, maxDepth: 4);
+        }
+
+        foreach (var dir in topDirs)
+        {
+            ScanRomDirectory(StoreKind.DuckStation, exePath, dir, DuckStationExtensions, null, coverDir, results, seenKeys, maxDepth: 1);
+        }
+    }
+
+    /// <summary>
+    /// Cemu (Wii U): settings.xml &lt;GamePaths&gt;&lt;Entry&gt; folders (next to the exe for portable/older builds, in a
+    /// "portable" folder next to the exe, or in %APPDATA%\Cemu). Finds unpacked games (code\*.rpx, title from
+    /// meta\meta.xml) and .wua/.wud/.wux images, plus titles installed to the MLC.
+    /// </summary>
+    private static void ScanCemu(
+        List<CustomMapping> customMappings,
+        List<GameEntry> results,
+        HashSet<string> seenKeys)
+    {
+        var mappings = customMappings.Where(m => m.Emulator == StoreKind.Cemu).ToList();
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+
+        var exePath = FindExecutable(
+            mappings.Select(m => m.ExePath),
+            "Cemu.exe",
+            Path.Combine(localAppData, "Programs", "Cemu", "Cemu.exe"),
+            Path.Combine(pf, "Cemu", "Cemu.exe"),
+            @"C:\Emulators\Cemu\Cemu.exe",
+            @"C:\Cemu\Cemu.exe");
+
+        if (string.IsNullOrEmpty(exePath))
+        {
+            return;
+        }
+
+        var emuDir = Path.GetDirectoryName(exePath) ?? string.Empty;
+        var configRoots = new[] { Path.Combine(emuDir, "portable"), emuDir, Path.Combine(appData, "Cemu") };
+        var gameDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var root in configRoots)
+        {
+            var settingsXml = Path.Combine(root, "settings.xml");
+            if (!File.Exists(settingsXml))
+            {
+                continue;
+            }
+
+            try
+            {
+                var doc = System.Xml.Linq.XDocument.Load(settingsXml);
+                foreach (var entry in doc.Descendants("GamePaths").Elements("Entry"))
+                {
+                    var dir = entry.Value.Trim().Replace('/', '\\');
+                    if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
+                    {
+                        gameDirs.Add(dir);
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore malformed settings.xml.
+            }
+
+            // Base games installed to the MLC (mlc01\usr\title\00050000\<id>\code\*.rpx).
+            var installedTitles = Path.Combine(root, "mlc01", "usr", "title", "00050000");
+            if (Directory.Exists(installedTitles))
+            {
+                gameDirs.Add(installedTitles);
+            }
+        }
+
+        foreach (var map in mappings)
+        {
+            gameDirs.Add(map.RomFolder);
+        }
+
+        foreach (var dir in gameDirs)
+        {
+            ScanCemuFolder(exePath, dir, depth: 0, results, seenKeys);
+        }
+    }
+
+    private static void ScanCemuFolder(string exePath, string dir, int depth, List<GameEntry> results, HashSet<string> seenKeys)
+    {
+        if (depth > 3 || !Directory.Exists(dir))
+        {
+            return;
+        }
+
+        // Unpacked game: <game>\code\<name>.rpx + <game>\meta\meta.xml
+        var codeDir = Path.Combine(dir, "code");
+        if (Directory.Exists(codeDir))
+        {
+            var rpx = SafeEnumerateFiles(codeDir, "*.rpx", SearchOption.TopDirectoryOnly).FirstOrDefault();
+            if (rpx is not null)
+            {
+                var title = TryReadCemuMetaTitle(Path.Combine(dir, "meta", "meta.xml"))
+                    ?? CleanRomTitle(Path.GetFileName(dir));
+                AddEmulatorGame(StoreKind.Cemu, exePath, rpx, dir, title, null, FirstExistingFile(Path.Combine(dir, "meta", "iconTex.png")), null, results, seenKeys);
+                return;
+            }
+        }
+
+        foreach (var file in SafeEnumerateFiles(dir, "*", SearchOption.TopDirectoryOnly))
+        {
+            if (HasExtension(file, CemuImageExtensions))
+            {
+                var rawBase = Path.GetFileNameWithoutExtension(file);
+                AddEmulatorGame(StoreKind.Cemu, exePath, file, dir, CleanRomTitle(rawBase), null, FindSiblingArtwork(dir, rawBase), null, results, seenKeys);
+            }
+        }
+
+        foreach (var sub in SafeEnumerateDirectories(dir))
+        {
+            ScanCemuFolder(exePath, sub, depth + 1, results, seenKeys);
+        }
+    }
+
+    private static string? TryReadCemuMetaTitle(string metaXml)
+    {
+        if (!File.Exists(metaXml))
+        {
+            return null;
+        }
+
+        try
+        {
+            var doc = System.Xml.Linq.XDocument.Load(metaXml);
+            var name = doc.Root?.Element("longname_en")?.Value ?? doc.Root?.Element("shortname_en")?.Value;
+            return string.IsNullOrWhiteSpace(name) ? null : name.Replace('\n', ' ').Trim();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Xenia / Xenia Canary (Xbox 360): no game folder list of its own, so ROM folders come from custom mappings;
+    /// recently played titles come from recent.toml next to the exe (Canary keeps its files there).
+    /// </summary>
+    private static void ScanXenia(
+        List<CustomMapping> customMappings,
+        List<GameEntry> results,
+        HashSet<string> seenKeys)
+    {
+        var mappings = customMappings.Where(m => m.Emulator == StoreKind.Xenia).ToList();
+        var docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+
+        var exePath = FindExecutable(
+            mappings.Select(m => m.ExePath),
+            "xenia_canary.exe",
+            @"C:\Emulators\Xenia Canary\xenia_canary.exe",
+            @"C:\Emulators\xenia_canary\xenia_canary.exe",
+            @"C:\Emulators\Xenia\xenia_canary.exe",
+            @"C:\Emulators\Xenia\xenia.exe",
+            Path.Combine(pf, "Xenia Canary", "xenia_canary.exe"),
+            Path.Combine(pf, "Xenia", "xenia.exe"),
+            @"C:\Xenia\xenia_canary.exe",
+            @"C:\Xenia\xenia.exe") ?? FindExecutable([], "xenia.exe");
+
+        if (string.IsNullOrEmpty(exePath))
+        {
+            return;
+        }
+
+        var emuDir = Path.GetDirectoryName(exePath) ?? string.Empty;
+        foreach (var recent in new[] { Path.Combine(emuDir, "recent.toml"), Path.Combine(docs, "Xenia", "recent.toml") })
+        {
+            foreach (var path in ReadTomlStrings(recent))
+            {
+                if (File.Exists(path) && HasExtension(path, XeniaExtensions))
+                {
+                    AddEmulatorGame(StoreKind.Xenia, exePath, path, Path.GetDirectoryName(path) ?? string.Empty, XeniaTitleFor(path), null, null, null, results, seenKeys);
+                }
+            }
+        }
+
+        foreach (var map in mappings)
+        {
+            if (!Directory.Exists(map.RomFolder))
+            {
+                continue;
+            }
+
+            foreach (var file in SafeEnumerateFiles(map.RomFolder, "*", SearchOption.AllDirectories, maxDepth: 3))
+            {
+                if (HasExtension(file, XeniaExtensions))
+                {
+                    AddEmulatorGame(StoreKind.Xenia, exePath, file, Path.GetDirectoryName(file) ?? map.RomFolder, XeniaTitleFor(file), null, FindSiblingArtwork(Path.GetDirectoryName(file), Path.GetFileNameWithoutExtension(file)), null, results, seenKeys);
+                }
+            }
+        }
+    }
+
+    /// <summary>Extracted games boot from default.xex, so the folder name is the title.</summary>
+    private static string XeniaTitleFor(string path)
+    {
+        var name = Path.GetFileNameWithoutExtension(path);
+        if (name.Equals("default", StringComparison.OrdinalIgnoreCase))
+        {
+            name = Path.GetFileName(Path.GetDirectoryName(path)) ?? name;
+        }
+
+        return CleanRomTitle(name);
+    }
+
+    /// <summary>
+    /// melonDS (DS): melonDS.toml (or the older melonDS.ini) next to the exe or in %APPDATA%\melonDS; scans
+    /// LastROMFolder and the RecentROM list.
+    /// </summary>
+    private static void ScanMelonDs(
+        List<CustomMapping> customMappings,
+        List<GameEntry> results,
+        HashSet<string> seenKeys)
+    {
+        var mappings = customMappings.Where(m => m.Emulator == StoreKind.MelonDs).ToList();
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+
+        var exePath = FindExecutable(
+            mappings.Select(m => m.ExePath),
+            "melonDS.exe",
+            Path.Combine(localAppData, "Programs", "melonDS", "melonDS.exe"),
+            Path.Combine(pf, "melonDS", "melonDS.exe"),
+            @"C:\Emulators\melonDS\melonDS.exe",
+            @"C:\melonDS\melonDS.exe");
+
+        if (string.IsNullOrEmpty(exePath))
+        {
+            return;
+        }
+
+        var emuDir = Path.GetDirectoryName(exePath) ?? string.Empty;
+        var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var root in new[] { emuDir, Path.Combine(appData, "melonDS") })
+        {
+            var toml = Path.Combine(root, "melonDS.toml");
+            if (File.Exists(toml))
+            {
+                foreach (var value in ReadTomlKeyStrings(toml, "LastROMFolder"))
+                {
+                    folders.Add(value);
+                }
+
+                foreach (var value in ReadTomlKeyStrings(toml, "RecentROM"))
+                {
+                    AddMelonDsRom(exePath, value, results, seenKeys);
+                }
+            }
+
+            var ini = Path.Combine(root, "melonDS.ini");
+            if (File.Exists(ini))
+            {
+                foreach (var value in ReadIniPrefixValues(ini, "LastROMFolder"))
+                {
+                    folders.Add(value);
+                }
+
+                foreach (var value in ReadIniPrefixValues(ini, "RecentROM_"))
+                {
+                    AddMelonDsRom(exePath, value, results, seenKeys);
+                }
+            }
+        }
+
+        foreach (var map in mappings)
+        {
+            folders.Add(map.RomFolder);
+        }
+
+        foreach (var dir in folders)
+        {
+            ScanRomDirectory(StoreKind.MelonDs, exePath, dir, MelonDsExtensions, null, null, results, seenKeys);
+        }
+    }
+
+    private static void AddMelonDsRom(string exePath, string romPath, List<GameEntry> results, HashSet<string> seenKeys)
+    {
+        if (File.Exists(romPath) && HasExtension(romPath, MelonDsExtensions))
+        {
+            var rawBase = Path.GetFileNameWithoutExtension(romPath);
+            AddEmulatorGame(StoreKind.MelonDs, exePath, romPath, Path.GetDirectoryName(romPath) ?? string.Empty, CleanRomTitle(rawBase), null, FindSiblingArtwork(Path.GetDirectoryName(romPath), rawBase), null, results, seenKeys);
+        }
+    }
+
+    /// <summary>
+    /// shadPS4 (PS4): game install folders from the user directory ("user" next to the exe when present, else
+    /// %APPDATA%\shadPS4): config.json (any "install dirs" array) or the older config.toml [GUI] installDirs.
+    /// Each game is a folder with eboot.bin and sce_sys\param.sfo.
+    /// </summary>
+    private static void ScanShadPs4(
+        List<CustomMapping> customMappings,
+        List<GameEntry> results,
+        HashSet<string> seenKeys)
+    {
+        var mappings = customMappings.Where(m => m.Emulator == StoreKind.ShadPs4).ToList();
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+
+        var exePath = FindExecutable(
+            mappings.Select(m => m.ExePath),
+            "shadps4.exe",
+            @"C:\Emulators\shadPS4\shadps4.exe",
+            @"C:\shadPS4\shadps4.exe",
+            Path.Combine(pf, "shadPS4", "shadps4.exe"));
+
+        if (string.IsNullOrEmpty(exePath))
+        {
+            return;
+        }
+
+        var emuDir = Path.GetDirectoryName(exePath) ?? string.Empty;
+        var installDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var userDir in new[] { Path.Combine(emuDir, "user"), Path.Combine(appData, "shadPS4") })
+        {
+            foreach (var dir in ReadShadPs4InstallDirsJson(Path.Combine(userDir, "config.json")))
+            {
+                installDirs.Add(dir);
+            }
+
+            foreach (var dir in ReadTomlKeyStrings(Path.Combine(userDir, "config.toml"), "installDirs"))
+            {
+                if (Directory.Exists(dir))
+                {
+                    installDirs.Add(dir);
+                }
+            }
+        }
+
+        foreach (var map in mappings)
+        {
+            installDirs.Add(map.RomFolder);
+        }
+
+        foreach (var dir in installDirs)
+        {
+            foreach (var gameFolder in SafeEnumerateDirectories(dir).Prepend(dir))
+            {
+                var eboot = FirstExistingFile(Path.Combine(gameFolder, "eboot.bin"));
+                var sfo = Path.Combine(gameFolder, "sce_sys", "param.sfo");
+                if (eboot is null || !File.Exists(sfo))
+                {
+                    continue;
+                }
+
+                var title = TryReadParamSfoTitle(sfo);
+                if (string.IsNullOrWhiteSpace(title))
+                {
+                    title = CleanRomTitle(Path.GetFileName(gameFolder));
+                }
+
+                AddEmulatorGame(
+                    StoreKind.ShadPs4,
+                    exePath,
+                    eboot,
+                    gameFolder,
+                    title,
+                    corePath: null,
+                    iconPath: FirstExistingFile(Path.Combine(gameFolder, "sce_sys", "icon0.png")),
+                    heroPath: FirstExistingFile(Path.Combine(gameFolder, "sce_sys", "pic1.png"), Path.Combine(gameFolder, "sce_sys", "pic0.png")),
+                    results,
+                    seenKeys);
+            }
+        }
+    }
+
+    /// <summary>Any array of strings in config.json under a property whose name mentions install dirs.</summary>
+    private static List<string> ReadShadPs4InstallDirsJson(string configJson)
+    {
+        var dirs = new List<string>();
+        if (!File.Exists(configJson))
+        {
+            return dirs;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(configJson));
+            CollectInstallDirs(doc.RootElement, dirs, inInstallDirs: false);
+        }
+        catch
+        {
+            // Ignore malformed config.json.
+        }
+
+        return dirs;
+    }
+
+    private static void CollectInstallDirs(JsonElement element, List<string> dirs, bool inInstallDirs)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var prop in element.EnumerateObject())
+                {
+                    var name = prop.Name.Replace("_", string.Empty, StringComparison.Ordinal);
+                    bool isInstallDirs = inInstallDirs
+                        || (name.Contains("install", StringComparison.OrdinalIgnoreCase) && name.Contains("dir", StringComparison.OrdinalIgnoreCase));
+                    CollectInstallDirs(prop.Value, dirs, isInstallDirs);
+                }
+
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                {
+                    CollectInstallDirs(item, dirs, inInstallDirs);
+                }
+
+                break;
+            case JsonValueKind.String when inInstallDirs:
+                var value = element.GetString()?.Replace('/', '\\');
+                if (!string.IsNullOrWhiteSpace(value) && Directory.Exists(value))
+                {
+                    dirs.Add(value);
+                }
+
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Every string value of <paramref name="key"/> in a TOML file (a single string or an array, which may span lines).
+    /// Handles basic ("...", with \\ escapes) and literal ('...') strings, which is all these emulators write.
+    /// </summary>
+    internal static List<string> ReadTomlKeyStrings(string tomlPath, string key)
+    {
+        var values = new List<string>();
+        if (!File.Exists(tomlPath))
+        {
+            return values;
+        }
+
+        string[] lines;
+        try
+        {
+            lines = File.ReadAllLines(tomlPath);
+        }
+        catch
+        {
+            return values;
+        }
+
+        return ParseTomlKeyStrings(lines, key);
+    }
+
+    internal static List<string> ParseTomlKeyStrings(IReadOnlyList<string> lines, string key)
+    {
+        var values = new List<string>();
+        for (int i = 0; i < lines.Count; i++)
+        {
+            var line = lines[i].Trim();
+            var eq = line.IndexOf('=', StringComparison.Ordinal);
+            if (eq <= 0 || !line[..eq].Trim().Trim('"').Equals(key, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var rest = line[(eq + 1)..].Trim();
+            if (rest.StartsWith('['))
+            {
+                // Array, possibly over several lines, up to the closing bracket outside a string.
+                var sb = new StringBuilder(rest);
+                while (!EndsTomlArray(sb.ToString()) && i + 1 < lines.Count)
+                {
+                    sb.Append('\n').Append(lines[++i]);
+                }
+
+                rest = sb.ToString();
+            }
+
+            values.AddRange(ExtractTomlStrings(rest).Select(v => v.Replace('/', '\\')).Where(v => !string.IsNullOrWhiteSpace(v)));
+        }
+
+        return values;
+    }
+
+    private static bool EndsTomlArray(string text)
+    {
+        int depth = 0;
+        char quote = '\0';
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (quote != '\0')
+            {
+                if (quote == '"' && c == '\\')
+                {
+                    i++;
+                }
+                else if (c == quote)
+                {
+                    quote = '\0';
+                }
+
+                continue;
+            }
+
+            if (c is '"' or '\'')
+            {
+                quote = c;
+            }
+            else if (c == '[')
+            {
+                depth++;
+            }
+            else if (c == ']' && --depth == 0)
+            {
+                return true;
+            }
+            else if (c == '#')
+            {
+                // Comment to end of line.
+                var nl = text.IndexOf('\n', i);
+                if (nl < 0)
+                {
+                    return false;
+                }
+
+                i = nl;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>All TOML string literals in a fragment, unescaped.</summary>
+    private static IEnumerable<string> ExtractTomlStrings(string text)
+    {
+        int i = 0;
+        while (i < text.Length)
+        {
+            char c = text[i];
+            if (c == '#')
+            {
+                var nl = text.IndexOf('\n', i);
+                if (nl < 0)
+                {
+                    yield break;
+                }
+
+                i = nl + 1;
+                continue;
+            }
+
+            if (c == '\'')
+            {
+                var end = text.IndexOf('\'', i + 1);
+                if (end < 0)
+                {
+                    yield break;
+                }
+
+                yield return text[(i + 1)..end];
+                i = end + 1;
+                continue;
+            }
+
+            if (c == '"')
+            {
+                var sb = new StringBuilder();
+                i++;
+                while (i < text.Length && text[i] != '"')
+                {
+                    if (text[i] == '\\' && i + 1 < text.Length)
+                    {
+                        i++;
+                        sb.Append(text[i] switch
+                        {
+                            'n' => '\n',
+                            't' => '\t',
+                            _ => text[i],
+                        });
+                    }
+                    else
+                    {
+                        sb.Append(text[i]);
+                    }
+
+                    i++;
+                }
+
+                yield return sb.ToString();
+                i++;
+                continue;
+            }
+
+            i++;
+        }
+    }
+
+    /// <summary>Every string anywhere in a TOML file (used for Xenia's recent.toml, whose layout is not documented).</summary>
+    private static IEnumerable<string> ReadTomlStrings(string tomlPath)
+    {
+        if (!File.Exists(tomlPath))
+        {
+            return [];
+        }
+
+        try
+        {
+            return ExtractTomlStrings(File.ReadAllText(tomlPath)).Select(v => v.Replace('/', '\\')).ToList();
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
     private static void ScanRomDirectory(
         StoreKind store,
         string exePath,
@@ -877,14 +1600,15 @@ internal static class EmulatorScanner
         string? corePath,
         string? coverDir,
         List<GameEntry> results,
-        HashSet<string> seenKeys)
+        HashSet<string> seenKeys,
+        int maxDepth = 2)
     {
         if (string.IsNullOrWhiteSpace(romFolder) || !Directory.Exists(romFolder))
         {
             return;
         }
 
-        foreach (var file in SafeEnumerateFiles(romFolder, "*", SearchOption.AllDirectories, maxDepth: 2))
+        foreach (var file in SafeEnumerateFiles(romFolder, "*", SearchOption.AllDirectories, maxDepth))
         {
             if (!HasExtension(file, allowedExtensions))
             {
@@ -1026,6 +1750,7 @@ internal static class EmulatorScanner
                 kind = StoreKind.Ppsspp;
                 return true;
             case "ryujinx":
+            case "ryubing":
             case "switch":
                 kind = StoreKind.Ryujinx;
                 return true;
@@ -1040,6 +1765,31 @@ internal static class EmulatorScanner
             case "gb":
             case "gbc":
                 kind = StoreKind.Mgba;
+                return true;
+            case "duckstation":
+            case "ps1":
+            case "psx":
+                kind = StoreKind.DuckStation;
+                return true;
+            case "cemu":
+            case "wiiu":
+                kind = StoreKind.Cemu;
+                return true;
+            case "xenia":
+            case "xenia-canary":
+            case "xenia_canary":
+            case "x360":
+            case "xbox360":
+                kind = StoreKind.Xenia;
+                return true;
+            case "melonds":
+            case "nds":
+            case "ds":
+                kind = StoreKind.MelonDs;
+                return true;
+            case "shadps4":
+            case "ps4":
+                kind = StoreKind.ShadPs4;
                 return true;
             default:
                 kind = StoreKind.Local;
