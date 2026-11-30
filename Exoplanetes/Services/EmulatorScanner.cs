@@ -1030,7 +1030,7 @@ internal static class EmulatorScanner
             try
             {
                 var doc = System.Xml.Linq.XDocument.Load(settingsXml);
-                foreach (var entry in doc.Descendants("GamePaths").Elements("Entry"))
+                foreach (var entry in doc.Descendants("GamePaths").SelectMany(g => g.Elements("Entry")))
                 {
                     var dir = entry.Value.Trim().Replace('/', '\\');
                     if (!string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir))
@@ -1575,7 +1575,7 @@ internal static class EmulatorScanner
     }
 
     /// <summary>Every string anywhere in a TOML file (used for Xenia's recent.toml, whose layout is not documented).</summary>
-    private static IEnumerable<string> ReadTomlStrings(string tomlPath)
+    private static List<string> ReadTomlStrings(string tomlPath)
     {
         if (!File.Exists(tomlPath))
         {

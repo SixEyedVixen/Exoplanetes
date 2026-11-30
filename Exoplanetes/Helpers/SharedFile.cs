@@ -12,7 +12,7 @@ namespace Exoplanetes.Helpers;
 /// processes never overwrite each other's changes. The stores reload the file when its write time changed.</item>
 /// </list>
 /// </summary>
-internal static class SharedFile
+internal static partial class SharedFile
 {
     private static readonly TimeSpan LockTimeout = TimeSpan.FromSeconds(5);
 
@@ -109,7 +109,7 @@ internal static class SharedFile
         return $"Local\\Exoplanetes.Data.{Convert.ToHexString(hash, 0, 12)}";
     }
 
-    private sealed class Releaser(Mutex? mutex) : IDisposable
+    private sealed partial class Releaser(Mutex? mutex) : IDisposable
     {
         private Mutex? _mutex = mutex;
 

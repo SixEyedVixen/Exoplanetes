@@ -495,7 +495,7 @@ internal static class SharedDataMigration
         }
     }
 
-    private static IEnumerable<string> SafeFiles(string dir)
+    private static List<string> SafeFiles(string dir)
     {
         try
         {
