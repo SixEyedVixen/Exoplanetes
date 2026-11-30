@@ -11,7 +11,7 @@
   <Identity
     Name="Exoplanetes.CmdPal"
     Publisher="CN=Exoplanetes"
-    Version="2.2.1.0" />
+    Version="2.2.2.0" />
 
   <Properties>
     <DisplayName>Exoplanetes</DisplayName>

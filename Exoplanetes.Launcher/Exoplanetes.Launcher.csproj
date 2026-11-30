@@ -35,7 +35,7 @@
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
 
     <!-- Release version shown in the exe's file properties and used by the installer. CI passes -p:Version from the v* tag. -->
-    <Version Condition="'$(Version)' == ''">0.8.1</Version>
+    <Version Condition="'$(Version)' == ''">0.8.2</Version>
     <Product>Exoplanetes Launcher</Product>
     <Company>Exoplanetes Contributors</Company>
     <Copyright>Copyright (c) 2026 Exoplanetes Contributors</Copyright>
