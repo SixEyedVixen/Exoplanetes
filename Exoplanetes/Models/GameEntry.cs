@@ -110,7 +110,9 @@ internal sealed record GameEntry(
     int AchievementsTotal = 0,
     string? AchievementsSource = null,
     int? RetroAchievementsGameId = null,
-    string? SteamAppIdOverride = null)
+    string? SteamAppIdOverride = null,
+    bool IsInstalled = true,
+    bool SteamNoJoy = false)
 {
     public string StoreLabel => Store switch
     {

@@ -11,6 +11,9 @@ internal sealed class GameOverride
     public string? CustomHeroPath { get; set; }
     public string? LaunchArguments { get; set; }
     public bool RunAsAdmin { get; set; }
+
+    /// <summary>Steam games: start Steam with -nojoy (no Steam Input) when Exoplanetes cold-starts it.</summary>
+    public bool SteamNoJoy { get; set; }
     public string? SaveFolderPath { get; set; }
     public string? ScreenshotFolderPath { get; set; }
     public string? GameNote { get; set; }
@@ -26,6 +29,7 @@ internal sealed class GameOverride
         !Hidden
         && !Pinned
         && !RunAsAdmin
+        && !SteamNoJoy
         && (ManualPlaytimeOffsetMinutes is null || ManualPlaytimeOffsetMinutes <= 0)
         && (RetroAchievementsGameId is null || RetroAchievementsGameId <= 0)
         && string.IsNullOrWhiteSpace(CustomTitle)
@@ -42,6 +46,7 @@ internal sealed class GameOverride
     public bool HasCustomizations =>
         Pinned
         || RunAsAdmin
+        || SteamNoJoy
         || (ManualPlaytimeOffsetMinutes is > 0)
         || (RetroAchievementsGameId is > 0)
         || !string.IsNullOrWhiteSpace(CustomTitle)

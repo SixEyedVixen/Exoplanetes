@@ -68,7 +68,9 @@ internal static class GameScanner
 
         if (settings.ScanSteam)
         {
-            tasks.Add(Task.Run(() => SteamScanner.Scan(onThumbnailsUpdated)));
+            var syncOwned = settings.SyncUninstalledOwnedGames;
+            var apiKey = syncOwned ? settings.SteamWebApiKey : string.Empty;
+            tasks.Add(Task.Run(() => ScanSteamWithOwned(onThumbnailsUpdated, syncOwned, apiKey)));
         }
 
         if (settings.ScanEpic)
@@ -149,6 +151,47 @@ internal static class GameScanner
         }
 
         return merged;
+    }
+
+    /// <summary>
+    /// Installed Steam games, plus (opt-in, with a saved Web API key) owned games that are not installed.
+    /// </summary>
+    private static IReadOnlyList<GameEntry> ScanSteamWithOwned(Action? onThumbnailsUpdated, bool syncOwned, string apiKey)
+    {
+        var installed = SteamScanner.Scan(onThumbnailsUpdated);
+        SteamOwnedGamesService.SetProblem(null);
+        if (!syncOwned)
+        {
+            return installed;
+        }
+
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            SteamOwnedGamesService.SetProblem("Owned Steam games are on, but no Steam Web API key is saved.");
+            return installed;
+        }
+
+        var steamId = SteamLifecycle.GetCurrentSteamId64();
+        if (steamId is null)
+        {
+            SteamOwnedGamesService.SetProblem("Could not find your Steam account in loginusers.vdf.");
+            return installed;
+        }
+
+        var owned = SteamOwnedGamesService.FetchOwnedGames(apiKey, steamId.Value);
+        if (owned.Count == 0)
+        {
+            return installed;
+        }
+
+        var installedIds = new HashSet<string>(installed.Select(g => g.SourceId), StringComparer.Ordinal);
+        var uninstalled = SteamScanner.BuildUninstalledEntries(owned, installedIds);
+        if (uninstalled.Count == 0)
+        {
+            return installed;
+        }
+
+        return [.. installed, .. uninstalled];
     }
 
     /// <summary>
@@ -280,6 +323,7 @@ internal static class GameScanner
                     IsPinned = ov.Pinned,
                     LaunchArguments = effectiveArgs,
                     RunAsAdmin = ov.RunAsAdmin,
+                    SteamNoJoy = ov.SteamNoJoy,
                     SaveFolderPath = ov.SaveFolderPath,
                     ScreenshotFolderPath = ov.ScreenshotFolderPath,
                     GameNote = ov.GameNote,
@@ -303,6 +347,13 @@ internal static class GameScanner
                 return pinCmp;
             }
 
+            // Owned-but-not-installed Steam games go after everything installed.
+            int installedCmp = b.IsInstalled.CompareTo(a.IsInstalled);
+            if (installedCmp != 0)
+            {
+                return installedCmp;
+            }
+
             int playedCmp = (b.LastPlayedUnix ?? 0).CompareTo(a.LastPlayedUnix ?? 0);
             if (playedCmp != 0)
             {
@@ -320,11 +371,17 @@ internal static class GameScanner
         GameEntry game,
         bool trackPlaytimeSession = true,
         Action<GameEntry, long, long>? onSessionRecorded = null,
-        bool launchDirectly = false)
+        SteamLaunchMode steamLaunchMode = SteamLaunchMode.Normal)
     {
+        bool closeSteamAfter = game.Store == StoreKind.Steam && steamLaunchMode == SteamLaunchMode.SilentCloseAfter;
         try
         {
             ProcessStartInfo psi;
+
+            if (game.Store == StoreKind.Steam && !game.IsInstalled)
+            {
+                return (false, "This game is not installed. Use Install to open Steam's install dialog.", 0);
+            }
 
             if (game.Store.IsEmulator())
             {
@@ -365,6 +422,7 @@ internal static class GameScanner
 
                 var target = game.LaunchTarget;
                 var args = game.LaunchArguments?.Trim();
+                bool steamColdStart = closeSteamAfter && !SteamLifecycle.IsSteamRunning();
 
                 psi = new ProcessStartInfo
                 {
@@ -385,10 +443,19 @@ internal static class GameScanner
                     }
                 }
                 else if (game.Store == StoreKind.Steam
-                    && launchDirectly
-                    && TryBuildSilentSteamLaunch(game.SourceId, args) is { } silentSteam)
+                    && steamLaunchMode.IsSilent()
+                    && SteamLifecycle.BuildSilentLaunch(
+                        game.SourceId,
+                        args,
+                        coldStartFlags: steamColdStart,
+                        noJoy: game.SteamNoJoy) is { } silentSteam)
                 {
                     psi = silentSteam;
+                    if (steamColdStart)
+                    {
+                        // Steam was closed: this launch starts it, so Exoplanetes may close it again afterwards.
+                        SteamLifecycle.MarkStartingSteam();
+                    }
                 }
                 else if (game.Store == StoreKind.Steam && !string.IsNullOrEmpty(args))
                 {
@@ -428,9 +495,16 @@ internal static class GameScanner
             }
             AchievementWatcherService.NotifyLiveAlertsGameEvent(game, "start", launchedPid);
 
-            if (trackPlaytimeSession)
+            if (trackPlaytimeSession || closeSteamAfter)
             {
-                SessionTracker.TrackLaunch(game, startedProcess, recorded, onSessionRecorded);
+                // Close-after mode needs the session watcher even with playtime tracking off; it then records nothing.
+                SessionTracker.TrackLaunch(
+                    game,
+                    startedProcess,
+                    recorded,
+                    trackPlaytimeSession ? onSessionRecorded : null,
+                    recordSession: trackPlaytimeSession,
+                    closeSteamAfter: closeSteamAfter);
             }
             else
             {
@@ -447,40 +521,6 @@ internal static class GameScanner
         {
             return (false, ex.Message, 0);
         }
-    }
-
-    /// <summary>
-    /// Builds "steam.exe -silent -applaunch &lt;appid&gt; [args]". If Steam is closed it starts minimized to the tray
-    /// instead of opening the library window; if it is open the game starts without bringing Steam forward.
-    /// Returns null when steam.exe cannot be found, so the caller falls back to the steam:// URI.
-    /// </summary>
-    private static ProcessStartInfo? TryBuildSilentSteamLaunch(string appId, string? args)
-    {
-        if (string.IsNullOrWhiteSpace(appId) || !appId.All(char.IsAsciiDigit))
-        {
-            return null;
-        }
-
-        var steamRoot = GameUtilitiesService.FindSteamRoot();
-        if (string.IsNullOrEmpty(steamRoot))
-        {
-            return null;
-        }
-
-        var steamExe = Path.Combine(steamRoot, "steam.exe");
-        if (!File.Exists(steamExe))
-        {
-            return null;
-        }
-
-        // Game arguments are passed through verbatim after the app id.
-        return new ProcessStartInfo
-        {
-            FileName = steamExe,
-            Arguments = string.IsNullOrEmpty(args) ? $"-silent -applaunch {appId}" : $"-silent -applaunch {appId} {args}",
-            UseShellExecute = false,
-            WorkingDirectory = steamRoot,
-        };
     }
 
     public static void OpenInstallFolder(GameEntry game)

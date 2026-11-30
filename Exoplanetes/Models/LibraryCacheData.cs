@@ -21,6 +21,9 @@ internal sealed class CachedGameDto
     public string? AchievementsSource { get; set; }
     public int? RetroAchievementsGameId { get; set; }
 
+    // Absent in caches written before owned-but-uninstalled Steam games existed, so it defaults to true.
+    public bool IsInstalled { get; set; } = true;
+
     public static CachedGameDto FromGameEntry(GameEntry game) => new()
     {
         Store = (int)game.Store,
@@ -41,6 +44,7 @@ internal sealed class CachedGameDto
         AchievementsTotal = game.AchievementsTotal,
         AchievementsSource = game.AchievementsSource,
         RetroAchievementsGameId = game.RetroAchievementsGameId,
+        IsInstalled = game.IsInstalled,
     };
 
     public GameEntry ToGameEntry()
@@ -64,7 +68,8 @@ internal sealed class CachedGameDto
             AchievementsUnlocked: AchievementsUnlocked,
             AchievementsTotal: AchievementsTotal,
             AchievementsSource: AchievementsSource,
-            RetroAchievementsGameId: RetroAchievementsGameId);
+            RetroAchievementsGameId: RetroAchievementsGameId,
+            IsInstalled: IsInstalled);
     }
 }
 

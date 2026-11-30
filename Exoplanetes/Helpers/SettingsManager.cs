@@ -1,3 +1,4 @@
+using Exoplanetes.Models;
 using Exoplanetes.Services;
 using Microsoft.CommandPalette.Extensions.Toolkit;
 
@@ -163,11 +164,28 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         "Free Twitch Developer Client Secret, used only for IGDB artwork. Saved encrypted for your Windows account (this box clears after saving).",
         string.Empty);
 
-    private readonly ToggleSetting _launchDirectly = new(
-        Namespaced(nameof(LaunchDirectly)),
-        "Launch games directly (skip launcher windows)",
-        "Steam games start with 'steam -silent -applaunch' so the Steam library window never pops up; Steam still runs quietly in the tray for DRM, overlay and cloud saves. Off = normal steam:// launch.",
+    // Replaces the old "Launch games directly" toggle (Exoplanetes.LaunchDirectly), migrated in the constructor.
+    private readonly ChoiceSetSetting _steamLaunchMode = new(
+        Namespaced(nameof(SteamLaunchMode)),
+        "Steam launch mode",
+        "Silent: 'steam -silent -applaunch', the Steam window never pops up and Steam stays in the tray. Silent + close: same, and if Exoplanetes had to start Steam, Steam is shut down after the game closes and cloud saves sync. Normal: the steam:// link.",
+        [
+            new ChoiceSetSetting.Choice("Silent (skip Steam window)", SteamLaunchModeExtensions.SilentValue),
+            new ChoiceSetSetting.Choice("Silent, and close Steam after playing", SteamLaunchModeExtensions.SilentCloseAfterValue),
+            new ChoiceSetSetting.Choice("Normal (steam:// link)", SteamLaunchModeExtensions.NormalValue),
+        ]);
+
+    private readonly ToggleSetting _syncUninstalledOwnedGames = new(
+        Namespaced(nameof(SyncUninstalledOwnedGames)),
+        "Show owned Steam games that are not installed",
+        "During a library scan, ask the Steam Web API (needs your own key below) which games you own, and list the ones not installed. Enter on one opens Steam's install dialog.",
         false);
+
+    private readonly TextSetting _steamWebApiKey = new(
+        Namespaced(nameof(SteamWebApiKey)),
+        "Steam Web API key",
+        "From steamcommunity.com/dev/apikey. Used only to list owned games during a scan. Saved encrypted for your Windows account (this box clears after saving).",
+        string.Empty);
 
     private readonly ToggleSetting _alertRarityEnabled = new(
         Namespaced(nameof(AlertRarityEnabled)),
@@ -218,7 +236,9 @@ internal sealed partial class SettingsManager : JsonSettingsManager
     public bool EnableIgdbArtwork => _enableIgdbArtwork.Value;
     public string IgdbClientId => _igdbClientId.Value ?? string.Empty;
     public string IgdbClientSecret => SecretStore.Get(nameof(IgdbClientSecret));
-    public bool LaunchDirectly => _launchDirectly.Value;
+    public SteamLaunchMode SteamLaunchMode => SteamLaunchModeExtensions.Parse(_steamLaunchMode.Value);
+    public bool SyncUninstalledOwnedGames => _syncUninstalledOwnedGames.Value;
+    public string SteamWebApiKey => SecretStore.Get(nameof(SteamWebApiKey));
     public bool ShowDetailsPane => _showDetailsPane.Value;
     public bool AlertRarityEnabled => _alertRarityEnabled.Value;
     public bool RetroAchievementsLiveAlerts => _retroAchievementsLiveAlerts.Value;
@@ -255,13 +275,29 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         Settings.Add(_enableIgdbArtwork);
         Settings.Add(_igdbClientId);
         Settings.Add(_igdbClientSecret);
-        Settings.Add(_launchDirectly);
+        Settings.Add(_steamLaunchMode);
+        Settings.Add(_syncUninstalledOwnedGames);
+        Settings.Add(_steamWebApiKey);
         Settings.Add(_alertRarityEnabled);
         Settings.Add(_retroAchievementsLiveAlerts);
         Settings.Add(_autoBackupOnExit);
         Settings.Add(_showDetailsPane);
 
+        var legacyLaunchDirectly = ReadLegacyLaunchDirectly(FilePath);
+
         LoadSettings();
+
+        if (legacyLaunchDirectly is { } wasDirect)
+        {
+            // One-time migration from the old toggle: ON kept Steam silent, OFF used the steam:// link.
+            _steamLaunchMode.Value = wasDirect ? SteamLaunchModeExtensions.SilentValue : SteamLaunchModeExtensions.NormalValue;
+            SaveSettings();
+        }
+        else if (string.IsNullOrWhiteSpace(_steamLaunchMode.Value))
+        {
+            _steamLaunchMode.Value = SteamLaunchModeExtensions.SilentValue;
+            SaveSettings();
+        }
 
         if (MoveSecretsOutOfSettings())
         {
@@ -328,6 +364,7 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         {
             (_retroAchievementsApiKey, nameof(RetroAchievementsApiKey)),
             (_igdbClientSecret, nameof(IgdbClientSecret)),
+            (_steamWebApiKey, nameof(SteamWebApiKey)),
         })
         {
             var plain = setting.Value?.Trim();
@@ -408,11 +445,59 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    public void SetLaunchDirectly(bool enabled)
+    public void SetSteamLaunchMode(SteamLaunchMode mode)
     {
-        _launchDirectly.Value = enabled;
+        _steamLaunchMode.Value = mode.ToStorageValue();
         SaveSettings();
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void UpdateSteamConfiguration(
+        SteamLaunchMode launchMode,
+        bool syncUninstalledOwnedGames,
+        string steamWebApiKey)
+    {
+        _steamLaunchMode.Value = launchMode.ToStorageValue();
+        _syncUninstalledOwnedGames.Value = syncUninstalledOwnedGames;
+        SecretStore.Set(nameof(SteamWebApiKey), steamWebApiKey);
+        _steamWebApiKey.Value = string.Empty;
+        SaveSettings();
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Returns the value of the pre-2.2 "Exoplanetes.LaunchDirectly" toggle when settings.json still has it
+    /// and has no "Exoplanetes.SteamLaunchMode" yet; otherwise null (nothing to migrate).
+    /// </summary>
+    private static bool? ReadLegacyLaunchDirectly(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(path));
+            var root = doc.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object
+                || root.TryGetProperty(Namespaced(nameof(SteamLaunchMode)), out _)
+                || !root.TryGetProperty(Namespaced("LaunchDirectly"), out var legacy))
+            {
+                return null;
+            }
+
+            return legacy.ValueKind switch
+            {
+                System.Text.Json.JsonValueKind.True => true,
+                System.Text.Json.JsonValueKind.False => false,
+                _ => null,
+            };
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public bool AddLocalFolder(string folderPath)

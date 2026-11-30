@@ -126,6 +126,48 @@ internal static class SteamScanner
         return games;
     }
 
+    /// <summary>
+    /// Entries for owned Steam games that are not installed (from <see cref="SteamOwnedGamesService"/>).
+    /// They use Steam's local library art when Steam has cached it; nothing is downloaded.
+    /// </summary>
+    public static IReadOnlyList<GameEntry> BuildUninstalledEntries(
+        IReadOnlyList<SteamOwnedGame> owned,
+        IReadOnlySet<string> installedAppIds)
+    {
+        var steamRoot = FindSteamRoot();
+        var result = new List<GameEntry>();
+        foreach (var game in owned)
+        {
+            var appIdStr = game.AppId.ToString(CultureInfo.InvariantCulture);
+            if (ExcludedAppIds.Contains(game.AppId) || installedAppIds.Contains(appIdStr))
+            {
+                continue;
+            }
+
+            string? icon = null;
+            string? hero = null;
+            if (!string.IsNullOrEmpty(steamRoot))
+            {
+                icon = FindSquareCachedIcon(steamRoot, game.AppId);
+                hero = FindSteamHero(steamRoot, game.AppId);
+            }
+
+            result.Add(new GameEntry(
+                Store: StoreKind.Steam,
+                SourceId: appIdStr,
+                Title: string.IsNullOrWhiteSpace(game.Name) ? $"Steam App {appIdStr}" : game.Name.Trim(),
+                InstallDir: string.Empty,
+                LaunchTarget: $"steam://install/{appIdStr}",
+                IconPath: icon,
+                HeroPath: hero,
+                LastPlayedUnix: game.LastPlayedUnix > 0 ? game.LastPlayedUnix : null,
+                PlaytimeMinutes: game.PlaytimeMinutes > 0 ? game.PlaytimeMinutes : null,
+                IsInstalled: false));
+        }
+
+        return result;
+    }
+
     private static string? FindSteamRoot()
     {
         try

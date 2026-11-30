@@ -6,12 +6,18 @@ namespace Exoplanetes.Services;
 
 /// <summary>
 /// Tracks playtime for games launched through Exoplanetes with 0% idle CPU and ~0 MB idle RAM.
-/// Uses kernel Process.WaitForExitAsync() directly for executable launches, with a bounded 30-second
-/// attach window inside game.InstallDir for protocol launchers (Steam, Epic, Xbox) or bootstrappers.
+/// Uses kernel Process.WaitForExitAsync() directly for executable launches. Steam games wait for Steam's own
+/// HKCU\Software\Valve\Steam\Apps\{appid}\Running flag (launchers such as Paradox's can take minutes and wait
+/// for Play), then attach to the game process in game.InstallDir. Other protocol launchers (Epic, Xbox) or
+/// bootstrappers get a bounded 30-second attach window inside game.InstallDir.
 /// </summary>
 internal static class SessionTracker
 {
     private const long MinAutoBackupSessionSeconds = 120;
+
+    // Steam can take a while to start, update itself, sign in and run a third-party launcher.
+    private static readonly TimeSpan SteamStartTimeout = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan SteamPollInterval = TimeSpan.FromSeconds(2);
 
     private static readonly ConcurrentDictionary<string, byte> ActiveSessions =
         new(StringComparer.OrdinalIgnoreCase);
@@ -20,7 +26,9 @@ internal static class SessionTracker
         GameEntry game,
         Process? launchedProcess,
         long startedUnix,
-        Action<GameEntry, long, long>? onSessionRecorded)
+        Action<GameEntry, long, long>? onSessionRecorded,
+        bool recordSession = true,
+        bool closeSteamAfter = false)
     {
         if (!ActiveSessions.TryAdd(game.HistoryKey, 0))
         {
@@ -34,6 +42,7 @@ internal static class SessionTracker
         {
             long sessionStartUnix = startedUnix;
             bool sessionRecorded = false;
+            bool steamAppRan = false;
             try
             {
                 bool trackedDirect = false;
@@ -60,7 +69,52 @@ internal static class SessionTracker
                     }
                 }
 
-                // If launched via protocol URI (steam://, epic://, shell:AppsFolder) or a short bootstrapper,
+                if (!trackedDirect
+                    && game.Store == StoreKind.Steam
+                    && SteamLifecycle.IsNumericAppId(game.SourceId))
+                {
+                    // Steam games: Steam's own Running flag decides when the session starts and ends.
+                    if (await WaitForSteamAppStartAsync(game.SourceId).ConfigureAwait(false))
+                    {
+                        steamAppRan = true;
+                        SteamLifecycle.ConfirmOwnership();
+                        sessionStartUnix = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+                        var childProcess = string.IsNullOrWhiteSpace(game.InstallDir)
+                            ? null
+                            : await WaitForGameProcessInDirAsync(game.InstallDir, game.SourceId).ConfigureAwait(false);
+                        if (childProcess is not null)
+                        {
+                            using (childProcess)
+                            {
+                                try
+                                {
+                                    await childProcess.WaitForExitAsync().ConfigureAwait(false);
+                                }
+                                catch
+                                {
+                                    // Ignore exit wait errors.
+                                }
+                            }
+                        }
+                        else
+                        {
+                            // No game process in InstallDir (yet): a launcher is still open, or the game lives
+                            // elsewhere. Track until Steam says the app stopped.
+                            await WaitForSteamAppStopAsync(game.SourceId).ConfigureAwait(false);
+                        }
+
+                        if (recordSession)
+                        {
+                            RecordAndNotify(game, sessionStartUnix, onSessionRecorded);
+                            sessionRecorded = true;
+                        }
+                    }
+
+                    return;
+                }
+
+                // If launched via protocol URI (epic://, shell:AppsFolder) or a short bootstrapper,
                 // look briefly (max 30 seconds) for the actual game process running from game.InstallDir.
                 if (!trackedDirect && !string.IsNullOrWhiteSpace(game.InstallDir))
                 {
@@ -80,13 +134,17 @@ internal static class SessionTracker
                             }
                         }
 
-                        RecordAndNotify(game, sessionStartUnix, onSessionRecorded);
-                        sessionRecorded = true;
+                        if (recordSession)
+                        {
+                            RecordAndNotify(game, sessionStartUnix, onSessionRecorded);
+                            sessionRecorded = true;
+                        }
+
                         return;
                     }
                 }
 
-                if (trackedDirect)
+                if (trackedDirect && recordSession)
                 {
                     RecordAndNotify(game, sessionStartUnix, onSessionRecorded);
                     sessionRecorded = true;
@@ -104,10 +162,48 @@ internal static class SessionTracker
                 AchievementWatcherService.NotifyLiveAlertsGameEvent(game, "stop");
                 if (sessionRecorded)
                 {
+                    // Before any Steam shutdown, so closing Steam never delays or races the backup.
                     TryAutoBackupAfterSession(game, sessionStartUnix);
+                }
+
+                if (closeSteamAfter && steamAppRan)
+                {
+                    await SteamLifecycle.CloseOwnedSteamAfterSessionAsync(game.SourceId).ConfigureAwait(false);
                 }
             }
         });
+    }
+
+    /// <summary>
+    /// Waits (registry poll every 2 s, a few registry reads, no process scans) until Steam reports the app running.
+    /// Gives up after 10 minutes, but keeps waiting while Steam says the app is updating.
+    /// </summary>
+    private static async Task<bool> WaitForSteamAppStartAsync(string appId)
+    {
+        var waited = TimeSpan.Zero;
+        while (true)
+        {
+            if (SteamLifecycle.IsAppRunning(appId))
+            {
+                return true;
+            }
+
+            if (waited >= SteamStartTimeout && !SteamLifecycle.IsAppUpdating(appId))
+            {
+                return false;
+            }
+
+            await Task.Delay(SteamPollInterval).ConfigureAwait(false);
+            waited += SteamPollInterval;
+        }
+    }
+
+    private static async Task WaitForSteamAppStopAsync(string appId)
+    {
+        while (SteamLifecycle.IsAppRunning(appId))
+        {
+            await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
@@ -154,7 +250,11 @@ internal static class SessionTracker
         }
     }
 
-    private static async Task<Process?> WaitForGameProcessInDirAsync(string installDir)
+    /// <summary>
+    /// Bounded attach window: 10 checks spaced 3 seconds apart (30s total). For Steam games
+    /// (<paramref name="steamAppId"/> set) it stops early once Steam says the app is no longer running.
+    /// </summary>
+    private static async Task<Process?> WaitForGameProcessInDirAsync(string installDir, string? steamAppId = null)
     {
         string normalizedDir;
         try
@@ -168,9 +268,13 @@ internal static class SessionTracker
             return null;
         }
 
-        // Bounded attach window: 10 checks spaced 3 seconds apart (30s total), then stop cleanly.
         for (int attempt = 0; attempt < 10; attempt++)
         {
+            if (steamAppId is not null && attempt > 0 && !SteamLifecycle.IsAppRunning(steamAppId))
+            {
+                return null;
+            }
+
             await Task.Delay(TimeSpan.FromSeconds(3)).ConfigureAwait(false);
 
             Process? matched = FindRunningProcessInDir(normalizedDir);

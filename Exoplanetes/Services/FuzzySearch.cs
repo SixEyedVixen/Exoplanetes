@@ -63,7 +63,7 @@ internal sealed class SearchableGameMetadata
 /// <summary>
 /// Lightweight span-based fuzzy and acronym matcher with store, emulator, pin, and completion-status prefixes
 /// (steam:, epic:, gog:, xbox:, quiver:, emu:, retroarch:, dolphin:, pcsx2:, rpcs3:, ppsspp:, ryujinx:, azahar:, mgba:,
-/// local:, manual:, pinned:, playing:, completed:, backlog:, onhold:, dropped:, status:)
+/// local:, manual:, pinned:, playing:, completed:, backlog:, onhold:, dropped:, status:, installed:, uninstalled:)
 /// and achievement-progress prefixes (ach:, near:, perfect: / 100%:).
 /// </summary>
 internal static class FuzzySearch
@@ -90,7 +90,8 @@ internal static class FuzzySearch
         GameCompletionStatus? StatusFilter,
         bool PinnedOnly,
         string[] Terms,
-        AchievementFilter Achievements = AchievementFilter.None);
+        AchievementFilter Achievements = AchievementFilter.None,
+        bool? Installed = null);
 
     public static bool HasActiveFilters(in ParsedQuery query) =>
         query.StoreFilter.HasValue
@@ -98,6 +99,7 @@ internal static class FuzzySearch
         || query.StatusFilter.HasValue
         || query.PinnedOnly
         || query.Achievements != AchievementFilter.None
+        || query.Installed.HasValue
         || query.Terms.Length > 0;
 
     public static bool MatchesAchievementFilter(GameEntry game, AchievementFilter filter)
@@ -135,6 +137,7 @@ internal static class FuzzySearch
         GameCompletionStatus? statusFilter = null;
         bool pinnedOnly = false;
         var achievementFilter = AchievementFilter.None;
+        bool? installedFilter = null;
         var terms = new List<string>(4);
 
         foreach (var rawToken in rawQuery.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
@@ -260,6 +263,18 @@ internal static class FuzzySearch
                 AddIfNotEmpty(terms, rest);
                 continue;
             }
+            if (TryConsumePrefix(token, "uninstalled:", out rest) || TryConsumePrefix(token, "notinstalled:", out rest))
+            {
+                installedFilter = false;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
+            if (TryConsumePrefix(token, "installed:", out rest))
+            {
+                installedFilter = true;
+                AddIfNotEmpty(terms, rest);
+                continue;
+            }
             if (TryConsumePrefix(token, "playing:", out rest))
             {
                 statusFilter = GameCompletionStatus.Playing;
@@ -303,7 +318,7 @@ internal static class FuzzySearch
             terms.Add(token);
         }
 
-        return new ParsedQuery(storeFilter, emulatorsOnly, statusFilter, pinnedOnly, [.. terms], achievementFilter);
+        return new ParsedQuery(storeFilter, emulatorsOnly, statusFilter, pinnedOnly, [.. terms], achievementFilter, installedFilter);
     }
 
     public static int Score(
@@ -328,6 +343,11 @@ internal static class FuzzySearch
         }
 
         if (query.PinnedOnly && !game.IsPinned)
+        {
+            return 0;
+        }
+
+        if (query.Installed.HasValue && game.IsInstalled != query.Installed.Value)
         {
             return 0;
         }

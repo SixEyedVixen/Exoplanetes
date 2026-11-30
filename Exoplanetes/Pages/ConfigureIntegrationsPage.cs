@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Exoplanetes.Helpers;
+using Exoplanetes.Models;
 using Microsoft.CommandPalette.Extensions;
 using Microsoft.CommandPalette.Extensions.Toolkit;
 using Windows.System;
@@ -23,6 +24,9 @@ internal sealed class IntegrationsFormPayload
     public string? IgdbClientSecret { get; set; }
     public string? AlertRarityEnabled { get; set; }
     public string? RetroAchievementsLiveAlerts { get; set; }
+    public string? SteamLaunchMode { get; set; }
+    public string? SyncUninstalledOwnedGames { get; set; }
+    public string? SteamWebApiKey { get; set; }
 }
 
 internal sealed class IntegrationsFormData
@@ -41,6 +45,9 @@ internal sealed class IntegrationsFormData
     public string IgdbClientSecret { get; set; } = string.Empty;
     public string AlertRarityEnabled { get; set; } = "false";
     public string RetroAchievementsLiveAlerts { get; set; } = "true";
+    public string SteamLaunchMode { get; set; } = "silent";
+    public string SyncUninstalledOwnedGames { get; set; } = "false";
+    public string SteamWebApiKey { get; set; } = string.Empty;
 }
 
 [JsonSerializable(typeof(IntegrationsFormPayload))]
@@ -67,7 +74,7 @@ internal sealed partial class ConfigureIntegrationsPage : ContentPage
         _form = new ConfigureIntegrationsForm(settings, onSaved);
 
         Icon = new IconInfo("\uE7FC");
-        Title = "Configure Emulators, Achievements & IGDB Artwork";
+        Title = "Configure Emulators, Achievements, IGDB Artwork & Steam";
         Name = "Configure Emulators, Achievements & IGDB...";
 
         var commands = new List<IContextItem>();
@@ -210,6 +217,37 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
                     "placeholder": "Free Twitch Developer Client Secret (saved encrypted)",
                     "style": "password",
                     "value": "${IgdbClientSecret}"
+                },
+                {
+                    "type": "TextBlock",
+                    "text": "Steam",
+                    "weight": "Bolder",
+                    "separator": true
+                },
+                {
+                    "type": "Input.ChoiceSet",
+                    "id": "SteamLaunchMode",
+                    "label": "Steam launch mode",
+                    "value": "${SteamLaunchMode}",
+                    "choices": [
+                        { "title": "Silent: no Steam window, Steam stays in the tray", "value": "silent" },
+                        { "title": "Silent, and close Steam after playing (only when Exoplanetes started Steam)", "value": "silent-close" },
+                        { "title": "Normal: steam:// link", "value": "normal" }
+                    ]
+                },
+                {
+                    "type": "Input.Toggle",
+                    "id": "SyncUninstalledOwnedGames",
+                    "title": "Show owned Steam games that are not installed (asks the Steam Web API during Scan Library; needs the key below)",
+                    "value": "${SyncUninstalledOwnedGames}"
+                },
+                {
+                    "type": "Input.Text",
+                    "id": "SteamWebApiKey",
+                    "label": "Steam Web API key (steamcommunity.com/dev/apikey, only used for the owned-games list)",
+                    "placeholder": "Paste your Steam Web API key (saved encrypted)",
+                    "style": "password",
+                    "value": "${SteamWebApiKey}"
                 }
             ],
             "actions": [
@@ -242,6 +280,9 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
             IgdbClientSecret = _settings.IgdbClientSecret,
             AlertRarityEnabled = _settings.AlertRarityEnabled ? "true" : "false",
             RetroAchievementsLiveAlerts = _settings.RetroAchievementsLiveAlerts ? "true" : "false",
+            SteamLaunchMode = _settings.SteamLaunchMode.ToStorageValue(),
+            SyncUninstalledOwnedGames = _settings.SyncUninstalledOwnedGames ? "true" : "false",
+            SteamWebApiKey = _settings.SteamWebApiKey,
         };
 
         DataJson = JsonSerializer.Serialize(data, IntegrationsFormJsonContext.Default.IntegrationsFormData);
@@ -276,9 +317,14 @@ internal sealed partial class ConfigureIntegrationsForm : FormContent
             igdbClientId: (parsed.IgdbClientId ?? string.Empty).Trim(),
             igdbClientSecret: (parsed.IgdbClientSecret ?? string.Empty).Trim());
 
+        _settings.UpdateSteamConfiguration(
+            launchMode: SteamLaunchModeExtensions.Parse(parsed.SteamLaunchMode ?? _settings.SteamLaunchMode.ToStorageValue()),
+            syncUninstalledOwnedGames: ParseBool(parsed.SyncUninstalledOwnedGames, _settings.SyncUninstalledOwnedGames),
+            steamWebApiKey: (parsed.SteamWebApiKey ?? string.Empty).Trim());
+
         _onSaved();
 
-        new ToastStatusMessage("Saved emulator, achievement & IGDB artwork settings. Run Scan Library (Ctrl+R) to scan newly added emulators.").Show();
+        new ToastStatusMessage("Saved emulator, achievement, IGDB artwork & Steam settings. Run Scan Library (Ctrl+R) to scan newly added emulators.").Show();
         return CommandResult.GoBack();
     }
 }

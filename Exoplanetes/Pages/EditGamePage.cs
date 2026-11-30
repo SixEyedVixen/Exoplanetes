@@ -25,6 +25,7 @@ internal sealed class EditGameFormPayload
     public string? RetroAchievementsGameId { get; set; }
     public string? ManualPlaytimeHours { get; set; }
     public string? RunAsAdmin { get; set; }
+    public string? SteamNoJoy { get; set; }
     public string? Pinned { get; set; }
     public string? Hidden { get; set; }
 }
@@ -47,6 +48,8 @@ internal sealed class EditGameFormData
     public string RetroAchievementsGameId { get; set; } = string.Empty;
     public string ManualPlaytimeHours { get; set; } = string.Empty;
     public string RunAsAdmin { get; set; } = "false";
+    public string SteamNoJoy { get; set; } = "false";
+    public bool IsSteam { get; set; }
     public string Pinned { get; set; } = "false";
     public string Hidden { get; set; } = "false";
 }
@@ -286,6 +289,12 @@ internal sealed partial class EditGameForm : FormContent
                     "id": "RunAsAdmin",
                     "title": "Run as Administrator (UAC prompt for executables)",
                     "value": "${RunAsAdmin}"
+                },                {
+                    "type": "Input.Toggle",
+                    "id": "SteamNoJoy",
+                    "title": "Disable controller support in Steam (-nojoy, applies when Exoplanetes starts Steam for this game)",
+                    "value": "${SteamNoJoy}",
+                    "isVisible": "${IsSteam}"
                 },
                 {
                     "type": "Input.Toggle",
@@ -344,6 +353,8 @@ internal sealed partial class EditGameForm : FormContent
             RetroAchievementsGameId = raId is > 0 ? raId.Value.ToString(CultureInfo.InvariantCulture) : string.Empty,
             ManualPlaytimeHours = manualHours,
             RunAsAdmin = (existing?.RunAsAdmin ?? _game.RunAsAdmin) ? "true" : "false",
+            SteamNoJoy = (existing?.SteamNoJoy ?? _game.SteamNoJoy) ? "true" : "false",
+            IsSteam = _game.Store == StoreKind.Steam,
             Pinned = (existing?.Pinned ?? _game.IsPinned) ? "true" : "false",
             Hidden = existing?.Hidden == true ? "true" : "false",
         };
@@ -467,6 +478,7 @@ internal sealed partial class EditGameForm : FormContent
 
         var launchArguments = GameOverridesStore.NormalizeOptionalText(parsed.LaunchArguments);
         var runAsAdmin = bool.TryParse(parsed.RunAsAdmin, out var parsedAdmin) && parsedAdmin;
+        var steamNoJoy = _game.Store == StoreKind.Steam && bool.TryParse(parsed.SteamNoJoy, out var parsedNoJoy) && parsedNoJoy;
         var isPinned = bool.TryParse(parsed.Pinned, out var parsedPinned) && parsedPinned;
         var isHidden = bool.TryParse(parsed.Hidden, out var parsedHidden) && parsedHidden;
 
@@ -490,6 +502,7 @@ internal sealed partial class EditGameForm : FormContent
             CustomHeroPath = customHeroPath,
             LaunchArguments = launchArguments,
             RunAsAdmin = runAsAdmin,
+            SteamNoJoy = steamNoJoy,
             SaveFolderPath = saveFolderPath,
             ScreenshotFolderPath = screenshotFolderPath,
             GameNote = gameNote,

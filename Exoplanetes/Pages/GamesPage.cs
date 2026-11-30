@@ -374,6 +374,12 @@ internal sealed partial class GamesPage : DynamicListPage
                 return pinCmp;
             }
 
+            int installedCmp = b.Game.IsInstalled.CompareTo(a.Game.IsInstalled);
+            if (installedCmp != 0)
+            {
+                return installedCmp;
+            }
+
             int playedCmp = (b.Game.LastPlayedUnix ?? 0).CompareTo(a.Game.LastPlayedUnix ?? 0);
             if (playedCmp != 0)
             {
@@ -468,17 +474,39 @@ internal sealed partial class GamesPage : DynamicListPage
                 Section = "Manage",
                 Tags = [new Tag(_settings.AchievementWatcherEnabled ? "ON" : "OFF")],
             },
-            new ListItem(new ToggleLaunchDirectlyCommand(_settings))
+            new ListItem(new CycleSteamLaunchModeCommand(_settings))
             {
-                Title = _settings.LaunchDirectly
-                    ? "Direct Launch (skip Steam window): ON"
-                    : "Direct Launch (skip Steam window): OFF",
-                Subtitle = _settings.LaunchDirectly
-                    ? "Steam games start silently via steam -silent -applaunch (Enter to turn OFF)"
-                    : "Steam games use the normal steam:// launch, which can open the Steam window (Enter to turn ON)",
-                Icon = new IconInfo(_settings.LaunchDirectly ? "" : ""),
+                Title = "Steam Launch Mode: " + _settings.SteamLaunchMode.ToDisplayLabel(),
+                Subtitle = _settings.SteamLaunchMode switch
+                {
+                    SteamLaunchMode.Normal => "steam:// link, which can open the Steam window (Enter to switch to Silent)",
+                    SteamLaunchMode.SilentCloseAfter => "No Steam window; if Exoplanetes starts Steam, it closes again after you play (Enter to switch to Normal)",
+                    _ => "steam -silent -applaunch, Steam stays in the tray (Enter to switch to Silent + close)",
+                },
+                Icon = new IconInfo(""),
                 Section = "Manage",
-                Tags = [new Tag(_settings.LaunchDirectly ? "ON" : "OFF")],
+                Tags = [new Tag(_settings.SteamLaunchMode switch
+                {
+                    SteamLaunchMode.Normal => "Normal",
+                    SteamLaunchMode.SilentCloseAfter => "Silent + close",
+                    _ => "Silent",
+                })],
+                MoreCommands = [
+                    new CommandContextItem(new ApplySteamLowMemoryPresetCommand()),
+                    new CommandContextItem(new RestoreSteamSettingsBackupCommand()),
+                    new CommandContextItem(SteamUriCommand.OpenDownloads()),
+                ],
+            },
+            new ListItem(new ApplySteamLowMemoryPresetCommand())
+            {
+                Title = "Apply Steam Low-Memory Preset",
+                Subtitle = "With Steam closed: turn off friends sign-in, animated avatars and chat room effects (backs up localconfig.vdf first)",
+                Icon = new IconInfo(""),
+                Section = "Manage",
+                Tags = [new Tag("Steam")],
+                MoreCommands = [
+                    new CommandContextItem(new RestoreSteamSettingsBackupCommand()),
+                ],
             },
             new ListItem(new ToggleAutoBackupOnExitCommand(_settings))
             {
@@ -624,7 +652,7 @@ internal sealed partial class GamesPage : DynamicListPage
 
     private ListItem BuildGameListItem(GameEntry game, IconInfo icon)
     {
-        var subtitleParts = new List<string>(6) { game.StoreLabel };
+        var subtitleParts = new List<string>(6) { game.IsInstalled ? game.StoreLabel : game.StoreLabel + " (not installed)" };
 
         var statusLabel = game.Status.ToDisplayLabel();
         if (!string.IsNullOrEmpty(statusLabel))
@@ -666,6 +694,10 @@ internal sealed partial class GamesPage : DynamicListPage
             tags.Add(new Tag(statusLabel));
         }
         tags.Add(new Tag(game.StoreLabel));
+        if (!game.IsInstalled)
+        {
+            tags.Add(new Tag("Not installed"));
+        }
         if (game.AchievementsTotal > 0)
         {
             tags.Add(new Tag(string.Format(
@@ -686,11 +718,12 @@ internal sealed partial class GamesPage : DynamicListPage
         var details = _settings.ShowDetailsPane ? BuildDetails(game, icon, _settings.EnableIgdbArtwork) : null;
 
         var moreCommands = new List<IContextItem>(21);
-        if (game.Store == StoreKind.Steam)
+        if (game.Store == StoreKind.Steam && game.IsInstalled)
         {
-            // The opposite of the current Direct Launch setting, one keystroke away.
+            // The other kind of launch (silent vs normal steam://) one keystroke away.
+            var alternate = _settings.SteamLaunchMode.IsSilent() ? SteamLaunchMode.Normal : SteamLaunchMode.Silent;
             moreCommands.Add(new CommandContextItem(
-                new LaunchGameCommand(game, _settings, OnGameLaunched, OnSessionRecorded, launchDirectlyOverride: !_settings.LaunchDirectly)));
+                new LaunchGameCommand(game, _settings, OnGameLaunched, OnSessionRecorded, steamModeOverride: alternate)));
         }
 
         moreCommands.AddRange(new List<IContextItem>(20)
@@ -755,6 +788,15 @@ internal sealed partial class GamesPage : DynamicListPage
             moreCommands.Add(new CommandContextItem(new RemoveManualGameCommand(game, ReloadFromCache)));
         }
 
+        if (game.Store == StoreKind.Steam && SteamLifecycle.IsNumericAppId(game.SourceId))
+        {
+            moreCommands.Add(new CommandContextItem(SteamUriCommand.OpenDownloads()));
+            if (game.IsInstalled)
+            {
+                moreCommands.Add(new CommandContextItem(SteamUriCommand.VerifyFiles(game)));
+            }
+        }
+
         moreCommands.Add(new CommandContextItem(new ManageFoldersPage(_settings, ReloadFromCache, ScanLibrary)));
         moreCommands.Add(new CommandContextItem(new ConfigureIntegrationsPage(_settings, ReloadFromCache, ScanLibrary)));
         moreCommands.Add(new CommandContextItem(new ManageOverridesPage(_settings, ReloadFromCache)));
@@ -769,7 +811,7 @@ internal sealed partial class GamesPage : DynamicListPage
             Title = game.Title,
             Subtitle = string.Join("  •  ", subtitleParts),
             Icon = icon,
-            Section = game.IsPinned ? "Pinned" : "Games",
+            Section = game.IsPinned ? "Pinned" : game.IsInstalled ? "Games" : "Not installed",
             Tags = [.. tags],
             Details = details,
             MoreCommands = [.. moreCommands],
@@ -950,12 +992,14 @@ internal sealed partial class LaunchGameCommand : InvokableCommand
     private readonly SettingsManager _settings;
     private readonly Action<GameEntry, long> _onLaunched;
     private readonly Action<GameEntry, long, long>? _onSessionRecorded;
-    private readonly bool? _launchDirectlyOverride;
+    private readonly SteamLaunchMode? _steamModeOverride;
 
-    public override string Name => _launchDirectlyOverride switch
+    public override string Name => _steamModeOverride switch
     {
-        true => "Launch Silently (skip Steam window)",
-        false => "Launch via Steam (normal)",
+        SteamLaunchMode.Normal => "Launch via Steam (normal)",
+        SteamLaunchMode.Silent => "Launch Silently (skip Steam window)",
+        SteamLaunchMode.SilentCloseAfter => "Launch Silently, close Steam after",
+        _ when _game.Store == StoreKind.Steam && !_game.IsInstalled => "Install via Steam",
         _ => _game.RunAsAdmin ? "Launch (Admin)" : "Launch",
     };
 
@@ -966,22 +1010,35 @@ internal sealed partial class LaunchGameCommand : InvokableCommand
         SettingsManager settings,
         Action<GameEntry, long> onLaunched,
         Action<GameEntry, long, long>? onSessionRecorded = null,
-        bool? launchDirectlyOverride = null)
+        SteamLaunchMode? steamModeOverride = null)
     {
         _game = game;
         _settings = settings;
         _onLaunched = onLaunched;
         _onSessionRecorded = onSessionRecorded;
-        _launchDirectlyOverride = launchDirectlyOverride;
+        _steamModeOverride = steamModeOverride;
     }
 
     public override CommandResult Invoke()
     {
+        if (_game.Store == StoreKind.Steam && !_game.IsInstalled)
+        {
+            // Owned but not installed: Steam's own install dialog (Steam opens visibly for this).
+            var (installOk, installError) = SteamUriCommand.Open($"steam://install/{_game.SourceId}");
+            if (!installOk)
+            {
+                new ToastStatusMessage($"Could not open Steam to install {_game.Title}: {installError}").Show();
+                return CommandResult.KeepOpen();
+            }
+
+            return CommandResult.Dismiss();
+        }
+
         var (ok, error, recordedUnix) = GameScanner.Launch(
             _game,
             trackPlaytimeSession: _settings.TrackPlaytimeSessions,
             onSessionRecorded: _onSessionRecorded,
-            launchDirectly: _launchDirectlyOverride ?? _settings.LaunchDirectly);
+            steamLaunchMode: _steamModeOverride ?? _settings.SteamLaunchMode);
 
         if (!ok)
         {
@@ -1054,10 +1111,12 @@ internal sealed partial class ScanLibraryCommand : InvokableCommand
     public override CommandResult Invoke()
     {
         var count = _scanLibrary();
+        var ownedProblem = SteamOwnedGamesService.LastProblem;
         new ToastStatusMessage(string.Format(
             CultureInfo.InvariantCulture,
-            "Scanned game library: {0} game(s) found.",
-            count)).Show();
+            "Scanned game library: {0} game(s) found.{1}",
+            count,
+            string.IsNullOrEmpty(ownedProblem) ? string.Empty : " " + ownedProblem)).Show();
         return CommandResult.KeepOpen();
     }
 }
