@@ -56,7 +56,7 @@ internal static class EmulatorScanner
     private static readonly string[] RyujinxExtensions = [".nsp", ".xci", ".nca", ".nro"];
     private static readonly string[] AzaharExtensions = [".cci", ".3ds", ".cxi", ".cia", ".app"];
     private static readonly string[] MgbaExtensions = [".gba", ".gbc", ".gb", ".zip"];
-    private static readonly string[] RetroArchExtensions = [".nes", ".sfc", ".smc", ".z64", ".n64", ".v64", ".gba", ".gbc", ".gb", ".nds", ".md", ".gen", ".sms", ".cue", ".chd", ".iso", ".pbp", ".pce", ".zip", ".7z"];
+    private static readonly string[] RetroArchExtensions = [".nes", ".sfc", ".smc", ".z64", ".n64", ".v64", ".gba", ".gbc", ".gb", ".nds", ".md", ".gen", ".sms", ".gg", ".32x", ".fds", ".lnx", ".a78", ".a26", ".cue", ".chd", ".iso", ".pbp", ".pce", ".zip", ".7z"];
 
     public static IReadOnlyList<GameEntry> Scan(SettingsManager settings)
     {

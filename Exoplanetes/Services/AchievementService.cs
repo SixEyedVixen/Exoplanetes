@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -142,7 +141,6 @@ internal sealed partial class AchievementJsonContext : JsonSerializerContext;
 /// </summary>
 internal static class AchievementService
 {
-    private const long MaxMd5HashRomBytes = 64L * 1024L * 1024L; // Never hash multi-GB optical disc ISOs.
 
     private static readonly HttpClient SharedHttp = new()
     {
@@ -1438,21 +1436,21 @@ internal static class AchievementService
             return null;
         }
 
-        // 1) Fast MD5 hash lookup ONLY for small cartridge ROMs (<= 64 MB) to avoid multi-GB disc hashing.
+        // 1) RetroAchievements hash lookup for cartridge ROMs, with rcheevos' per-system rules (headers stripped,
+        //    N64 byte order normalized, DS code sections). Reads at most 64 MB; disc systems skip straight to titles.
         var romPath = game.RomPath;
-        if (!string.IsNullOrWhiteSpace(romPath) && File.Exists(romPath))
+        if (!string.IsNullOrWhiteSpace(romPath)
+            && RetroAchievementsRomHasher.IsSupportedConsole(consoleId.Value)
+            && File.Exists(romPath))
         {
             try
             {
                 var fi = new FileInfo(romPath);
-                if (fi.Length > 0 && fi.Length <= MaxMd5HashRomBytes)
+                var md5Hex = fi.Length > 0
+                    ? await Task.Run(() => RetroAchievementsRomHasher.HashFile(romPath, consoleId.Value)).ConfigureAwait(false)
+                    : null;
+                if (md5Hex is not null)
                 {
-                    using var stream = File.OpenRead(romPath);
-#pragma warning disable CA5351 // RetroAchievements ROM identification API specifically requires MD5 hashes.
-                    var hashBytes = await MD5.HashDataAsync(stream).ConfigureAwait(false);
-#pragma warning restore CA5351
-                    var md5Hex = Convert.ToHexString(hashBytes).ToLowerInvariant();
-
                     foreach (var entry in list)
                     {
                         if (entry.Hashes is not null
@@ -1566,6 +1564,7 @@ internal static class AchievementService
             StoreKind.RetroArch => ext switch
             {
                 ".nes" => 7,
+                ".fds" => 81,
                 ".sfc" or ".smc" => 3,
                 ".z64" or ".n64" or ".v64" => 2,
                 ".gba" => 5,
@@ -1574,7 +1573,12 @@ internal static class AchievementService
                 ".nds" => 18,
                 ".md" or ".gen" => 1,
                 ".sms" => 11,
+                ".gg" => 15,
+                ".32x" => 10,
                 ".pce" => 8,
+                ".lnx" => 13,
+                ".a78" => 51,
+                ".a26" => 25,
                 ".pbp" or ".cue" or ".chd" => 12, // PS1 default
                 _ => null,
             },
