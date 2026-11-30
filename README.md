@@ -60,6 +60,22 @@ A fast, lightweight, keyboard-first game launcher extension for **Microsoft Powe
   - Pin favorites to the top (`Ctrl + P`).
   - Match titles by prefix, words, acronyms (`bg3`, `cp77`, `cs2`, `gtav`), fuzzy subsequences, or quick filter prefixes (`steam:`, `epic:`, `gog:`, `xbox:`, `quiver:`, `recomp:`, `emu:`, `rom:`, `retroarch:`, `dolphin:`, `pcsx2:`, `ps2:`, `rpcs3:`, `ps3:`, `ppsspp:`, `psp:`, `ryujinx:`, `switch:`, `azahar:`, `3ds:`, `mgba:`, `gba:`, `duckstation:`, `ps1:`, `cemu:`, `wiiu:`, `xenia:`, `x360:`, `melonds:`, `nds:`, `shadps4:`, `ps4:`, `local:`, `manual:`, `pinned:`, `playing:`, `completed:`, `backlog:`, `onhold:`, `dropped:`, `ach:`, `near:`, `perfect:`, `installed:`, `uninstalled:`).
 
+## Works with live-alerts
+
+[**live-alerts**](https://github.com/SixEyedVixen/live-alerts) is a companion Windhawk mod by the same author: a desktop overlay that shows achievement popups, an Achievements tab, game FPS and more. Exoplanetes finds your games and unlocks; live-alerts shows them. Each works fine on its own.
+
+How they work together:
+
+- **Achievement popups:** with the achievement watcher on, every new unlock Exoplanetes sees (Steam, Steam emulators, Ubisoft emulators, Achievement Watcher data, and RetroAchievements for emulator games) is sent to live-alerts as a small JSON message. Each one carries the achievement's name, description and icon, the game's cover for the card backdrop and accent colour, the unlock's rarity when known, and **platinum** for the unlock that completes a game.
+- **Game sessions:** when a game you launched from Exoplanetes actually starts, Exoplanetes tells live-alerts, which then shows its Achievements tab for that game. When the game closes, Exoplanetes says so and the tab goes away.
+- **How messages travel:** first as a Windows message straight to the live-alerts window (`WM_COPYDATA`, which wakes it even from Deep Sleep), and if that fails, over its local bridge at `http://127.0.0.1:6469/event` (port configurable). Nothing leaves your PC.
+
+To set it up:
+
+1. Install live-alerts in [Windhawk](https://windhawk.net) (see its README) and keep **`AchievementAlertsEnabled`** on in its Mod Settings.
+2. In Exoplanetes, turn on the achievement watcher in **Configure Emulators, Achievements & IGDB...** (or from Command Palette).
+3. Optional: turn on Steam rarity for rarity and bronze-to-platinum styling, and RetroAchievements live alerts (with playtime tracking on) for emulator games.
+
 ## Updates
 
 Exoplanetes never checks for updates in the background. **Check for updates** (Command Palette settings, or the launcher's Settings window) is one of:
