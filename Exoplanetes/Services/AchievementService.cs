@@ -1660,10 +1660,13 @@ internal static class AchievementService
 
         void Walk(BinaryVdfNode node)
         {
-            foreach (var child in node.Children.Values)
+            foreach (var (childKey, child) in node.Children)
             {
+                // Current Steam schemas key each stat by its id ("stats" > "1" > "bits") and have no "id" field;
+                // older ones carry an explicit "id". Without this, every game showed no achievements at all.
                 if (child.Children.TryGetValue("bits", out var bitsNode)
-                    && child.Ints.TryGetValue("id", out int statId))
+                    && (child.Ints.TryGetValue("id", out int statId)
+                        || int.TryParse(childKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out statId)))
                 {
                     statValues.TryGetValue(statId, out uint bitmask);
 

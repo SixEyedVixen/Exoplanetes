@@ -73,6 +73,94 @@ public sealed class ParserTests : IDisposable
         Assert.Equal(5, stats.Ints["data"]);
     }
 
+    /// <summary>Tiny binary VDF writer: maps, strings and int32s.</summary>
+    private sealed class Vdf
+    {
+        private readonly MemoryStream _ms = new();
+
+        public Vdf Map(string key, Action<Vdf> body)
+        {
+            _ms.WriteByte(0x00);
+            Str(key);
+            body(this);
+            _ms.WriteByte(0x08);
+            return this;
+        }
+
+        public Vdf S(string key, string value)
+        {
+            _ms.WriteByte(0x01);
+            Str(key);
+            Str(value);
+            return this;
+        }
+
+        public Vdf I(string key, int value)
+        {
+            _ms.WriteByte(0x02);
+            Str(key);
+            _ms.Write(BitConverter.GetBytes(value));
+            return this;
+        }
+
+        public byte[] Bytes()
+        {
+            _ms.WriteByte(0x08);
+            return _ms.ToArray();
+        }
+
+        private void Str(string s)
+        {
+            _ms.Write(Encoding.UTF8.GetBytes(s));
+            _ms.WriteByte(0);
+        }
+    }
+
+    [Fact]
+    public void Steam_local_stats_with_current_schema_layout_show_achievements()
+    {
+        // Same shape as today's appcache\stats\UserGameStatsSchema_<appid>.bin: stats keyed by id, no "id" field.
+        var schema = new Vdf().Map("394360", v => v
+            .I("version", 51)
+            .Map("stats", s => s
+                .Map("1", st => st
+                    .S("type", "ACHIEVEMENTS")
+                    .Map("bits", b => b
+                        .Map("0", a => a.S("name", "first").Map("display", d => d.Map("name", n => n.S("english", "First Steps")).I("hidden", 0)))
+                        .Map("1", a => a.S("name", "second").Map("display", d => d.Map("name", n => n.S("english", "Second")).I("hidden", 0)))
+                        .Map("2", a => a.S("name", "third").Map("display", d => d.Map("name", n => n.S("english", "Third")).I("hidden", 1)))))))
+            .Bytes();
+        var user = new Vdf().Map("cache", c => c
+            .I("crc", 123)
+            .Map("1", st => st.I("data", 0b101).Map("AchievementTimes", t => t.I("0", 1_700_000_000).I("2", 1_700_000_500))))
+            .Bytes();
+
+        var steamRoot = Path.Combine(_temp, "Steam");
+        var stats = Directory.CreateDirectory(Path.Combine(steamRoot, "appcache", "stats")).FullName;
+        File.WriteAllBytes(Path.Combine(stats, "UserGameStatsSchema_394360.bin"), schema);
+        var userFile = Path.Combine(stats, "UserGameStats_1_394360.bin");
+        File.WriteAllBytes(userFile, user);
+
+        var snapshot = AchievementService.BuildSnapshotFromLocalFile(userFile, "Steam", "394360", installDir: null, steamRoot);
+
+        Assert.NotNull(snapshot);
+        Assert.Equal(3, snapshot.TotalCount);
+        Assert.Equal(2, snapshot.UnlockedCount);
+        Assert.Equal("First Steps", snapshot.Items[0].Name);
+        Assert.True(snapshot.Items[0].Unlocked);
+        Assert.Equal(1_700_000_000, snapshot.Items[0].UnlockedUnix);
+        Assert.False(snapshot.Items[1].Unlocked);
+        Assert.True(snapshot.Items[2].Unlocked);
+        Assert.True(snapshot.Items[2].Hidden);
+
+        // Nothing unlocked yet (Steam keeps only the cache header): all achievements show, locked.
+        File.WriteAllBytes(userFile, new Vdf().Map("cache", c => c.I("crc", 0).I("PendingChanges", 0)).Bytes());
+        var none = AchievementService.BuildSnapshotFromLocalFile(userFile, "Steam", "394360", installDir: null, steamRoot);
+        Assert.NotNull(none);
+        Assert.Equal(3, none.TotalCount);
+        Assert.Equal(0, none.UnlockedCount);
+    }
+
     [Fact]
     public void Epic_classic_manifest_becomes_launchable_game()
     {
