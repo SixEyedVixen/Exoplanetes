@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Exoplanetes.Helpers;
 using Exoplanetes.Models;
 
 namespace Exoplanetes.Services;
@@ -22,9 +23,7 @@ internal static class LaunchHistory
     private static PlayHistoryFile? _cache;
     private static DateTime _cachedWriteTimeUtc = DateTime.MinValue;
 
-    private static string AppDataDir => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Exoplanetes");
+    private static string AppDataDir => DataPaths.RoamingDir;
 
     private static string PlayHistoryFilePath => Path.Combine(AppDataDir, "play_history.json");
     private static string LegacyHistoryFilePath => Path.Combine(AppDataDir, "history.json");
@@ -110,6 +109,7 @@ internal static class LaunchHistory
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         lock (FileLock)
         {
+            using var crossProcess = SharedFile.Lock(PlayHistoryFilePath);
             var data = GetCacheLocked();
             if (!data.Games.TryGetValue(game.HistoryKey, out var stats))
             {
@@ -144,6 +144,7 @@ internal static class LaunchHistory
         long minutes = Math.Max(1, (long)Math.Round(elapsedSeconds / 60.0));
         lock (FileLock)
         {
+            using var crossProcess = SharedFile.Lock(PlayHistoryFilePath);
             var data = GetCacheLocked();
             if (!data.Games.TryGetValue(game.HistoryKey, out var stats))
             {
@@ -182,6 +183,7 @@ internal static class LaunchHistory
     {
         lock (FileLock)
         {
+            using var crossProcess = SharedFile.Lock(PlayHistoryFilePath);
             var data = GetCacheLocked();
             if (!data.Games.TryGetValue(game.HistoryKey, out var stats))
             {
@@ -227,6 +229,7 @@ internal static class LaunchHistory
     {
         lock (FileLock)
         {
+            using var crossProcess = SharedFile.Lock(PlayHistoryFilePath);
             var data = GetCacheLocked();
             if (data.Sessions.Count == 0)
             {
@@ -330,9 +333,7 @@ internal static class LaunchHistory
             var path = PlayHistoryFilePath;
             Directory.CreateDirectory(AppDataDir);
             var json = JsonSerializer.Serialize(data, HistoryJsonContext.Default.PlayHistoryFile);
-            var tmpPath = path + ".tmp";
-            File.WriteAllText(tmpPath, json);
-            File.Move(tmpPath, path, overwrite: true);
+            SharedFile.WriteAllTextAtomic(path, json);
             _cache = data;
             _cachedWriteTimeUtc = File.GetLastWriteTimeUtc(path);
         }

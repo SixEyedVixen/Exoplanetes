@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Exoplanetes.Helpers;
 using Exoplanetes.Models;
 
 namespace Exoplanetes.Services;
@@ -20,10 +21,7 @@ internal static class ManualGamesStore
 
     private static readonly string[] AllowedExtensions = [".exe", ".lnk", ".url", ".bat", ".cmd"];
 
-    private static string ManualGamesFilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Exoplanetes",
-        "manual_games.json");
+    private static string ManualGamesFilePath => DataPaths.Roaming("manual_games.json");
 
     public static IReadOnlyList<GameEntry> Scan()
     {
@@ -96,6 +94,7 @@ internal static class ManualGamesStore
     {
         lock (FileLock)
         {
+            using var crossProcess = SharedFile.Lock(ManualGamesFilePath);
             var entries = GetCacheLocked();
             var existingPaths = new HashSet<string>(
                 entries.Select(e => e.TargetPath),
@@ -188,6 +187,7 @@ internal static class ManualGamesStore
 
         lock (FileLock)
         {
+            using var crossProcess = SharedFile.Lock(ManualGamesFilePath);
             var entries = GetCacheLocked();
             var removed = entries.RemoveAll(e => removeSet.Contains(e.TargetPath));
             if (removed > 0)
@@ -253,9 +253,7 @@ internal static class ManualGamesStore
             }
 
             var json = JsonSerializer.Serialize(entries, ManualGamesJsonContext.Default.ListManualGameEntry);
-            var tmpPath = path + ".tmp";
-            File.WriteAllText(tmpPath, json);
-            File.Move(tmpPath, path, overwrite: true);
+            SharedFile.WriteAllTextAtomic(path, json);
             _cache = entries;
             _cachedWriteTimeUtc = File.GetLastWriteTimeUtc(path);
         }

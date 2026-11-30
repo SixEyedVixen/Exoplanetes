@@ -546,9 +546,17 @@ internal sealed partial class SettingsManager : JsonSettingsManager
         return true;
     }
 
+    /// <summary>settings.json is shared with the launcher: save under the cross-process lock.</summary>
+    public new void SaveSettings()
+    {
+        using var crossProcess = SharedFile.Lock(FilePath);
+        base.SaveSettings();
+    }
+
     internal static string SettingsJsonPath()
     {
-        var directory = Utilities.BaseSettingsPath("Exoplanetes");
+        // Shared with the standalone launcher (see DataPaths); older extension builds kept it in the package.
+        var directory = DataPaths.LocalDir;
         Directory.CreateDirectory(directory);
         return Path.Combine(directory, "settings.json");
     }

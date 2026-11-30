@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Exoplanetes.Helpers;
 using Exoplanetes.Models;
 
 namespace Exoplanetes.Services;
@@ -17,10 +18,7 @@ internal static class LibraryCacheStore
     private static LibraryCacheFile? _cache;
     private static DateTime _cachedWriteTimeUtc = DateTime.MinValue;
 
-    private static string CacheFilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Exoplanetes",
-        "library_cache.json");
+    private static string CacheFilePath => DataPaths.Roaming("library_cache.json");
 
     public static bool HasCache()
     {
@@ -78,6 +76,7 @@ internal static class LibraryCacheStore
 
         lock (FileLock)
         {
+            using var crossProcess = SharedFile.Lock(CacheFilePath);
             WriteCoreLocked(file);
         }
 
@@ -125,9 +124,7 @@ internal static class LibraryCacheStore
             }
 
             var json = JsonSerializer.Serialize(data, LibraryCacheJsonContext.Default.LibraryCacheFile);
-            var tmpPath = path + ".tmp";
-            File.WriteAllText(tmpPath, json);
-            File.Move(tmpPath, path, overwrite: true);
+            SharedFile.WriteAllTextAtomic(path, json);
             _cache = data;
             _cachedWriteTimeUtc = File.GetLastWriteTimeUtc(path);
         }

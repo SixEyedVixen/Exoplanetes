@@ -9,7 +9,8 @@ namespace Exoplanetes;
 
 public sealed partial class ExoplanetesCommandsProvider : CommandProvider
 {
-    private readonly SettingsManager _settingsManager = new();
+    // Before anything reads settings or the JSON stores: bring older extension data into the shared folders.
+    private readonly SettingsManager _settingsManager = CreateSettings();
     private readonly GamesPage _gamesPage;
     private readonly ICommandItem[] _commands;
 
@@ -59,4 +60,10 @@ public sealed partial class ExoplanetesCommandsProvider : CommandProvider
     }
 
     public override ICommandItem[] TopLevelCommands() => _commands;
+
+    private static SettingsManager CreateSettings()
+    {
+        SharedDataMigration.RunOnce();
+        return new SettingsManager();
+    }
 }

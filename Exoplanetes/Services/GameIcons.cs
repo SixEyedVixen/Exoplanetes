@@ -141,7 +141,7 @@ internal static class GameIcons
     private static async Task<bool> GeneratePaddedSquareAsync(string sourcePath, string cachedPath)
     {
         Directory.CreateDirectory(CacheRoot);
-        var tmpPath = cachedPath + ".tmp";
+        var tmpPath = cachedPath + $".{Environment.ProcessId}.tmp";
 
         using (var inStream = File.OpenRead(sourcePath))
         {

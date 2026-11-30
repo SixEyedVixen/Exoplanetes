@@ -17,6 +17,7 @@ internal static class SecretStore
 
     private static readonly Lock FileLock = new();
     private static Dictionary<string, string>? _cache;
+    private static DateTime _cacheWriteUtc = DateTime.MinValue;
 
     private static string SecretsPath => Path.Combine(
         Path.GetDirectoryName(SettingsManager.SettingsJsonPath()) ?? string.Empty,
@@ -49,6 +50,9 @@ internal static class SecretStore
     {
         lock (FileLock)
         {
+            // The launcher and the extension share secrets.json: take the cross-process lock and start from the
+            // file as it is now, so a key saved by the other app is kept.
+            using var crossProcess = SharedFile.Lock(SecretsPath);
             var map = LoadLocked();
             if (string.IsNullOrEmpty(value))
             {
@@ -69,7 +73,9 @@ internal static class SecretStore
 
     private static Dictionary<string, string> LoadLocked()
     {
-        if (_cache is not null)
+        var path = SecretsPath;
+        var writeUtc = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
+        if (_cache is not null && writeUtc == _cacheWriteUtc)
         {
             return _cache;
         }
@@ -77,7 +83,6 @@ internal static class SecretStore
         var map = new Dictionary<string, string>(StringComparer.Ordinal);
         try
         {
-            var path = SecretsPath;
             if (File.Exists(path))
             {
                 using var doc = JsonDocument.Parse(File.ReadAllBytes(path));
@@ -99,15 +104,15 @@ internal static class SecretStore
         }
 
         _cache = map;
+        _cacheWriteUtc = writeUtc;
         return map;
     }
 
     private static void SaveLocked(Dictionary<string, string> map)
     {
         var path = SecretsPath;
-        var tmp = path + ".tmp";
-        using (var stream = File.Create(tmp))
-        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
         {
             writer.WriteStartObject();
             foreach (var (key, blob) in map)
@@ -118,6 +123,7 @@ internal static class SecretStore
             writer.WriteEndObject();
         }
 
-        File.Move(tmp, path, overwrite: true);
+        SharedFile.WriteAllTextAtomic(path, Encoding.UTF8.GetString(buffer.ToArray()));
+        _cacheWriteUtc = File.GetLastWriteTimeUtc(path);
     }
 }

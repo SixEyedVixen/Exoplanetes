@@ -151,9 +151,7 @@ internal static class AchievementService
     private static AchievementsSummaryCacheFile? _summaryCache;
     private static DateTime _summaryWriteUtc = DateTime.MinValue;
 
-    private static string AppDataRoot => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Exoplanetes");
+    private static string AppDataRoot => DataPaths.RoamingDir;
 
     private static string SummaryCachePath => Path.Combine(AppDataRoot, "achievements_cache.json");
     private static string RaCacheDir => Path.Combine(AppDataRoot, "ra_cache");
@@ -188,6 +186,7 @@ internal static class AchievementService
 
         lock (CacheLock)
         {
+            using var crossProcess = SharedFile.Lock(SummaryCachePath);
             var data = GetSummaryCacheLocked();
             data.Games[historyKey] = new AchievementSummaryEntry
             {
@@ -244,6 +243,7 @@ internal static class AchievementService
 
         lock (CacheLock)
         {
+            using var crossProcess = SharedFile.Lock(SummaryCachePath);
             var data = GetSummaryCacheLocked();
             foreach (var (key, entry) in updates)
             {
@@ -1404,7 +1404,7 @@ internal static class AchievementService
 
             try
             {
-                var tmp = cacheFile + ".tmp";
+                var tmp = cacheFile + $".{Environment.ProcessId}.tmp";
                 File.WriteAllText(tmp, JsonSerializer.Serialize(snapshot, AchievementJsonContext.Default.GameAchievementSnapshot));
                 File.Move(tmp, cacheFile, overwrite: true);
             }
@@ -1528,7 +1528,7 @@ internal static class AchievementService
             {
                 try
                 {
-                    var tmp = cachePath + ".tmp";
+                    var tmp = cachePath + $".{Environment.ProcessId}.tmp";
                     File.WriteAllText(tmp, json);
                     File.Move(tmp, cachePath, overwrite: true);
                 }
@@ -1743,11 +1743,8 @@ internal static class AchievementService
     {
         try
         {
-            Directory.CreateDirectory(AppDataRoot);
             var path = SummaryCachePath;
-            var tmp = path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(data, AchievementJsonContext.Default.AchievementsSummaryCacheFile));
-            File.Move(tmp, path, overwrite: true);
+            SharedFile.WriteAllTextAtomic(path, JsonSerializer.Serialize(data, AchievementJsonContext.Default.AchievementsSummaryCacheFile));
             _summaryCache = data;
             _summaryWriteUtc = File.GetLastWriteTimeUtc(path);
         }

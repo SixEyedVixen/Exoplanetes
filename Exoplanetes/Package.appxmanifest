@@ -5,7 +5,8 @@
   xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap3 rescap">
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  IgnorableNamespaces="uap uap3 rescap desktop6">
 
   <!-- Replace Identity Name, Publisher, and PublisherDisplayName with your Partner Center Product Identity values before Microsoft Store submission -->
   <Identity
@@ -17,6 +18,9 @@
     <DisplayName>Exoplanetes</DisplayName>
     <PublisherDisplayName>Exoplanetes</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
+    <!-- Write to the real %APPDATA%\Exoplanetes and %LOCALAPPDATA%\Exoplanetes (shared with the standalone
+         launcher) instead of the package's private LocalCache. Needs the unvirtualizedResources capability. -->
+    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
   </Properties>
 
   <Dependencies>
@@ -73,5 +77,6 @@
 
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
   </Capabilities>
 </Package>

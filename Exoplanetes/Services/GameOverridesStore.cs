@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Exoplanetes.Helpers;
 using Exoplanetes.Models;
 
 namespace Exoplanetes.Services;
@@ -19,10 +20,7 @@ internal static class GameOverridesStore
     private static Dictionary<string, GameOverride>? _cache;
     private static DateTime _cachedWriteTimeUtc = DateTime.MinValue;
 
-    private static string OverridesFilePath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "Exoplanetes",
-        "overrides.json");
+    private static string OverridesFilePath => DataPaths.Roaming("overrides.json");
 
     public static Dictionary<string, GameOverride> Read()
     {
@@ -113,6 +111,7 @@ internal static class GameOverridesStore
 
         lock (FileLock)
         {
+            using var crossProcess = SharedFile.Lock(OverridesFilePath);
             var overrides = GetCacheLocked();
             var normalized = NormalizeOverride(entry);
 
@@ -138,6 +137,7 @@ internal static class GameOverridesStore
     {
         lock (FileLock)
         {
+            using var crossProcess = SharedFile.Lock(OverridesFilePath);
             var overrides = GetCacheLocked();
             var changed = false;
 
@@ -178,6 +178,7 @@ internal static class GameOverridesStore
     {
         lock (FileLock)
         {
+            using var crossProcess = SharedFile.Lock(OverridesFilePath);
             var overrides = GetCacheLocked();
             var changed = false;
 
@@ -226,6 +227,7 @@ internal static class GameOverridesStore
     {
         lock (FileLock)
         {
+            using var crossProcess = SharedFile.Lock(OverridesFilePath);
             var overrides = GetCacheLocked();
             overrides.TryGetValue(game.HistoryKey, out var existing);
 
@@ -281,6 +283,7 @@ internal static class GameOverridesStore
     {
         lock (FileLock)
         {
+            using var crossProcess = SharedFile.Lock(OverridesFilePath);
             var overrides = GetCacheLocked();
             int removed = 0;
 
@@ -305,6 +308,7 @@ internal static class GameOverridesStore
     {
         lock (FileLock)
         {
+            using var crossProcess = SharedFile.Lock(OverridesFilePath);
             var empty = new Dictionary<string, GameOverride>(StringComparer.OrdinalIgnoreCase);
             _cache = empty;
             WriteCoreLocked(empty);
@@ -337,6 +341,7 @@ internal static class GameOverridesStore
     {
         lock (FileLock)
         {
+            using var crossProcess = SharedFile.Lock(OverridesFilePath);
             var overrides = GetCacheLocked();
             overrides.TryGetValue(game.HistoryKey, out var existing);
 
@@ -433,9 +438,7 @@ internal static class GameOverridesStore
             }
 
             var json = JsonSerializer.Serialize(overrides, GameOverridesJsonContext.Default.DictionaryStringGameOverride);
-            var tmpPath = path + ".tmp";
-            File.WriteAllText(tmpPath, json);
-            File.Move(tmpPath, path, overwrite: true);
+            SharedFile.WriteAllTextAtomic(path, json);
             _cache = overrides;
             _cachedWriteTimeUtc = File.GetLastWriteTimeUtc(path);
         }

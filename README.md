@@ -57,6 +57,19 @@ A fast, lightweight, keyboard-first game launcher extension for **Microsoft Powe
   - Pin favorites to the top (`Ctrl + P`).
   - Match titles by prefix, words, acronyms (`bg3`, `cp77`, `cs2`, `gtav`), fuzzy subsequences, or quick filter prefixes (`steam:`, `epic:`, `gog:`, `xbox:`, `quiver:`, `recomp:`, `emu:`, `rom:`, `retroarch:`, `dolphin:`, `pcsx2:`, `ps2:`, `rpcs3:`, `ps3:`, `ppsspp:`, `psp:`, `ryujinx:`, `switch:`, `azahar:`, `3ds:`, `mgba:`, `gba:`, `duckstation:`, `ps1:`, `cemu:`, `wiiu:`, `xenia:`, `x360:`, `melonds:`, `nds:`, `shadps4:`, `ps4:`, `local:`, `manual:`, `pinned:`, `playing:`, `completed:`, `backlog:`, `onhold:`, `dropped:`, `ach:`, `near:`, `perfect:`, `installed:`, `uninstalled:`).
 
+## Where Exoplanetes keeps its data
+
+Both the Command Palette extension and the standalone launcher use the same two folders:
+
+- `%APPDATA%\Exoplanetes`: `play_history.json` (last played, playtime, launch counts, status, sessions), `overrides.json` (pins, hidden games, custom titles and art), `manual_games.json`, `library_cache.json`, `achievements_cache.json` and the art, RetroAchievements and rarity caches.
+- `%LOCALAPPDATA%\Exoplanetes`: `settings.json`, `secrets.json` (API keys, encrypted with Windows DPAPI for your account, so both apps can read them), the icon cache, `launcher.json` and logs.
+
+Why these folders: the extension is an MSIX package, and Windows normally redirects a packaged app's writes to `%APPDATA%` / `%LOCALAPPDATA%` into the package's private `LocalCache` folder, so older versions of the extension and the launcher each had their own copy of everything. Since 0.9 the extension's manifest turns that redirection off (`desktop6:FileSystemWriteVirtualization` = `disabled`, with the `unvirtualizedResources` capability, Windows 10 2004 or later), so it reads and writes the real folders, the same ones the unpackaged launcher always used. This keeps the usual Windows locations, works whether or not the launcher is installed, and needs no lookup of the extension's package from the launcher. (A Microsoft Store build would need Store approval for that capability.)
+
+Upgrading from 0.8 or earlier: the first start of either app finds the old extension data (in `%LOCALAPPDATA%\Packages\<Exoplanetes package>\LocalCache` and `LocalState`) and merges it into the shared folders once. It first copies the shared folders' current JSON files to `%LOCALAPPDATA%\Exoplanetes\backups\before-shared-data-<date>`. Play history is merged, not overwritten (playtime and launch counts from both apps are added up, the latest last-played date wins, session lists are combined), overrides and settings take the newer value for a game or setting found in both, manual games are combined, and caches only fill in what is missing. The old package folders are renamed to `*.merged-<date>` rather than deleted.
+
+Both apps can run at the same time: every data file is written to a temporary file and then swapped in, so the other app never reads half a file, and changes to the shared JSON files are made under a per-file lock after re-reading the file, so neither app overwrites what the other just saved. A setting changed in one app shows up in the other after that app restarts.
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
@@ -126,7 +139,7 @@ Prefer not to use Command Palette? `Exoplanetes.Launcher` is a small tray app th
 - Press `Ctrl + Alt + Space` (or click the tray icon) to open it. `Esc` goes back or hides it, `Enter` launches, `Ctrl + Enter` runs the item's second action, and every per-game shortcut (`Ctrl + P`, `Ctrl + E`, `Ctrl + R`, ...) works the same as in Command Palette.
 - Tray menu: **Start with Windows**, **Launcher settings** (change the hotkey or keep the window open when it loses focus in `%LOCALAPPDATA%\Exoplanetes\launcher.json`), and **Exit**.
 - Unpackaged, with .NET and the Windows App SDK bundled into one `ExoplanetesLauncher.exe` (about 70 MB): no MSIX, no Developer Mode and nothing else to install.
-- The launcher runs unpackaged, so it keeps its own settings and library cache in `%LOCALAPPDATA%\Exoplanetes` and `%APPDATA%\Exoplanetes`, separate from a Command Palette install.
+- The launcher and the Command Palette extension share one set of data: play history and playtime, pins and other per-game overrides, manually added games, the library cache, settings and saved API keys. See [Where Exoplanetes keeps its data](#where-exoplanetes-keeps-its-data).
 
 Download it from the [latest release](https://github.com/SixEyedVixen/Exoplanetes/releases/latest):
 

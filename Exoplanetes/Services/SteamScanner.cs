@@ -617,7 +617,7 @@ internal static class SteamScanner
                 Directory.CreateDirectory(iconsDir);
             }
 
-            var tmpPath = cachedPath + ".tmp";
+            var tmpPath = cachedPath + $".{Environment.ProcessId}.tmp";
             using (var inStream = File.OpenRead(sourcePath))
             {
                 var decoder = await BitmapDecoder.CreateAsync(inStream.AsRandomAccessStream()).AsTask().ConfigureAwait(false);

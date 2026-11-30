@@ -584,7 +584,7 @@ internal static class ArtworkService
                 return false;
             }
 
-            var tmp = destPath + ".tmp";
+            var tmp = destPath + $".{Environment.ProcessId}.tmp";
             await File.WriteAllBytesAsync(tmp, bytes).ConfigureAwait(false);
             File.Move(tmp, destPath, overwrite: true);
             return true;

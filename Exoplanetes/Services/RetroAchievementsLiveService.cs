@@ -208,7 +208,7 @@ internal static class RetroAchievementsLiveService
                 .GetByteArrayAsync("https://media.retroachievements.org/Badge/" + Uri.EscapeDataString(badgeName) + ".png")
                 .ConfigureAwait(false);
             Directory.CreateDirectory(BadgeCacheDir);
-            var tmp = path + ".tmp";
+            var tmp = path + $".{Environment.ProcessId}.tmp";
             await File.WriteAllBytesAsync(tmp, bytes).ConfigureAwait(false);
             File.Move(tmp, path, overwrite: true);
             return path;
