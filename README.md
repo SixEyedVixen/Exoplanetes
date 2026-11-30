@@ -9,7 +9,7 @@ A fast, lightweight, keyboard-first game launcher extension for **Microsoft Powe
   - Filesystem and registry discovery runs **only** when you explicitly click **Scan / Refresh Game Library** or press `Ctrl + R`.
 - **Multi-Store Local Discovery (Zero Logins / Zero API Keys):**
   - **Steam:** Streams `localconfig.vdf` playtime/activity without full-DOM allocations, parses `libraryfolders.vdf` & `appmanifest_*.acf`, uses fast header-only icon detection, and caches square thumbnails asynchronously.
-  - **Epic Games:** Reads `.item` manifests and streams `catcache.bin` catalog art via `Utf8JsonReader`.
+  - **Epic Games:** Reads both launcher generations and merges them by app name: the classic launcher's `.item` manifests in `ProgramData\Epic\EpicGamesLauncher\Data\Manifests` (catalog art streamed from `catcache.bin` via `Utf8JsonReader`), and the newer launcher's install journal `%LOCALAPPDATA%\com.epicgames.eglv2\installations.jsonl`, with titles and art from its `cache\prod\catalog-cache.json` (then its library cache, then the install folder's name). Unreal Engine and other non-game items are skipped.
   - **GOG Galaxy:** Discovers installed titles directly from the local Windows Registry with zero disk crawling.
   - **Xbox / PC Game Pass:** Discovers installed titles via drive `.GamingRoot` markers, streaming `MicrosoftGame.config` XML, and local `AppModel` registry keys (`shell:AppsFolder`).
   - **Quiver / RecompLauncher:** Auto-detects native PC ports and static recompilations from `%APPDATA%\com.quiverlauncher.app`, legacy RecompLauncher paths, or a custom folder.

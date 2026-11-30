@@ -29,25 +29,48 @@ internal sealed class EpicManifestDto
 [JsonSerializable(typeof(EpicManifestDto))]
 internal sealed partial class EpicJsonContext : JsonSerializerContext;
 
+/// <summary>
+/// Installed Epic Games Store games, from both launcher generations: the classic launcher's
+/// ProgramData\Epic\EpicGamesLauncher\Data\Manifests\*.item files, and the newer launcher's
+/// %LOCALAPPDATA%\com.epicgames.eglv2\installations.jsonl. Merged and deduplicated by app name.
+/// </summary>
 internal static class EpicScanner
 {
     public static IReadOnlyList<GameEntry> Scan()
     {
+        var games = new List<GameEntry>();
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        ScanClassicManifests(games, seenIds);
+        EpicV2Scanner.Scan(games, seenIds);
+        return games;
+    }
+
+    /// <summary>com.epicgames.launcher://apps/{namespace}%3A{catalogItemId}%3A{appName}?action=launch&amp;silent=true</summary>
+    internal static string BuildLaunchUri(string catalogNamespace, string catalogItemId, string appName)
+    {
+        var encodedId = string.Join(
+            "%3A",
+            Uri.EscapeDataString(catalogNamespace),
+            Uri.EscapeDataString(catalogItemId),
+            Uri.EscapeDataString(appName));
+        return $"com.epicgames.launcher://apps/{encodedId}?action=launch&silent=true";
+    }
+
+    private static void ScanClassicManifests(List<GameEntry> games, HashSet<string> seenIds)
+    {
         var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
         if (string.IsNullOrEmpty(programData))
         {
-            return [];
+            return;
         }
 
         var manifestsDir = Path.Combine(programData, "Epic", "EpicGamesLauncher", "Data", "Manifests");
         if (!Directory.Exists(manifestsDir))
         {
-            return [];
+            return;
         }
 
         var catalogArt = ReadCatalogArtStreaming(manifestsDir);
-        var games = new List<GameEntry>();
-        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var itemPath in Directory.EnumerateFiles(manifestsDir, "*.item").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
         {
@@ -98,18 +121,12 @@ internal static class EpicScanner
                 var iconPath = File.Exists(exePath) ? exePath : null;
                 catalogArt.TryGetValue(manifest.CatalogItemId, out var heroUrl);
 
-                var encodedId = string.Join(
-                    "%3A",
-                    Uri.EscapeDataString(manifest.CatalogNamespace),
-                    Uri.EscapeDataString(manifest.CatalogItemId),
-                    Uri.EscapeDataString(manifest.AppName));
-
                 games.Add(new GameEntry(
                     Store: StoreKind.Epic,
                     SourceId: manifest.AppName,
                     Title: manifest.DisplayName.Trim(),
                     InstallDir: manifest.InstallLocation,
-                    LaunchTarget: $"com.epicgames.launcher://apps/{encodedId}?action=launch&silent=true",
+                    LaunchTarget: BuildLaunchUri(manifest.CatalogNamespace, manifest.CatalogItemId, manifest.AppName),
                     WorkingDir: manifest.InstallLocation,
                     IconPath: iconPath,
                     HeroUrl: heroUrl));
@@ -119,8 +136,6 @@ internal static class EpicScanner
                 // Skip invalid Epic manifests.
             }
         }
-
-        return games;
     }
 
     /// <summary>
@@ -281,7 +296,7 @@ internal static class EpicScanner
         return bestUrl;
     }
 
-    private static bool IsTrustedEpicUrl(string? url)
+    internal static bool IsTrustedEpicUrl(string? url)
     {
         if (string.IsNullOrEmpty(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
