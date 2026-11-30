@@ -17,11 +17,15 @@ internal static class EpicV2Scanner
 
     private sealed record CatalogInfo(string? Title, bool? IsGame, string? HeroUrl);
 
-    public static void Scan(List<GameEntry> games, HashSet<string> seenIds)
+    public static void Scan(List<GameEntry> games, HashSet<string> seenIds) =>
+        ScanFrom(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "com.epicgames.eglv2"),
+            games,
+            seenIds);
+
+    /// <summary>Scan with an explicit eglv2 data folder (tests use a temporary one).</summary>
+    internal static void ScanFrom(string root, List<GameEntry> games, HashSet<string> seenIds)
     {
-        var root = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "com.epicgames.eglv2");
         var journal = Path.Combine(root, "installations.jsonl");
         if (!File.Exists(journal))
         {

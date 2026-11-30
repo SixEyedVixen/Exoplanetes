@@ -118,6 +118,14 @@ Add-AppxPackage -Register "$PWD\publish\AppxManifest.xml" -ForceApplicationShutd
 
 4. Open PowerToys Command Palette (`Win + Alt + Space`) and run **Exoplanetes**, then press `Enter` (or `Ctrl + R`) to run your first library scan.
 
+## Tests
+
+`Exoplanetes.Tests` (xUnit v3, on Microsoft.Testing.Platform) covers the Steam text and binary VDF parsers, search (acronyms, prefixes, store / emulator / achievement filters), both Epic parsers, RetroAchievements ROM hashing, the session follow-on logic, shared-data merging and the update check. GitHub Actions runs it before packaging.
+
+```powershell
+dotnet test --project Exoplanetes.Tests\Exoplanetes.Tests.csproj -c Release -p:Platform=x64
+```
+
 ## Building with GitHub Actions
 
 The **Build MSIX Bundle** workflow (`.github/workflows/build-msix.yml`) builds everything for x64 and ARM64 on GitHub's Windows runners. It runs:

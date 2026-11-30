@@ -1754,7 +1754,7 @@ internal static class AchievementService
         }
     }
 
-    private sealed class BinaryVdfNode
+    internal sealed class BinaryVdfNode
     {
         public Dictionary<string, BinaryVdfNode> Children { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> Strings { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -1815,13 +1815,24 @@ internal static class AchievementService
         }
     }
 
-    private static class BinaryVdfReader
+    internal static class BinaryVdfReader
     {
         public static BinaryVdfNode? ParseFile(string path)
         {
             try
             {
-                var bytes = File.ReadAllBytes(path);
+                return ParseBytes(File.ReadAllBytes(path));
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static BinaryVdfNode? ParseBytes(byte[] bytes)
+        {
+            try
+            {
                 int pos = 0;
                 var root = new BinaryVdfNode();
                 ReadMap(bytes, ref pos, root, depth: 0);

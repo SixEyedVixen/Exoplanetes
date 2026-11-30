@@ -64,7 +64,12 @@ internal static class EpicScanner
             return;
         }
 
-        var manifestsDir = Path.Combine(programData, "Epic", "EpicGamesLauncher", "Data", "Manifests");
+        ScanClassicManifestsIn(Path.Combine(programData, "Epic", "EpicGamesLauncher", "Data", "Manifests"), games, seenIds);
+    }
+
+    /// <summary>Reads *.item manifests (and catcache.bin art) from <paramref name="manifestsDir"/>.</summary>
+    internal static void ScanClassicManifestsIn(string manifestsDir, List<GameEntry> games, HashSet<string> seenIds)
+    {
         if (!Directory.Exists(manifestsDir))
         {
             return;
