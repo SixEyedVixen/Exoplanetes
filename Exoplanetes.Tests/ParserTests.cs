@@ -373,4 +373,111 @@ public sealed class ParserTests : IDisposable
         Assert.Contains(Path.Combine(gameDir, "MySaves"), roots);
         Assert.Contains(Path.Combine(gameDir, "OtherSaves"), roots);
     }
+
+    [Fact]
+    public void Uplay_emulator_saves_are_read_from_the_ini_save_path()
+    {
+        var gameDir = Path.Combine(_temp, "UbiGame");
+        Directory.CreateDirectory(gameDir);
+        File.WriteAllText(Path.Combine(gameDir, "upc_r2.ini"), """
+            [Settings]
+            Username = player
+            Achievements = 1
+            GameId = 98765
+            SaveType = 2
+            SavePath = MySaves
+
+            [DLC]
+            5829
+            """);
+        var saveDir = Path.Combine(gameDir, "MySaves", "98765");
+        Directory.CreateDirectory(saveDir);
+        File.WriteAllText(Path.Combine(saveDir, "achievements.json"), """
+            { "ACH_3": { "earned": true, "earned_time": 1700000000 }, "ACH_4": { "earned": false, "earned_time": 0 } }
+            """);
+        File.WriteAllText(Path.Combine(gameDir, "achievements_schema.json"), """
+            { "ACH_3": { "displayName": "Third", "description": "Do three" }, "ACH_4": { "displayName": "Fourth" } }
+            """);
+
+        var result = UplayEmulatorAchievements.Load(gameDir);
+
+        Assert.NotNull(result);
+        Assert.True(result.Unlocks["ACH_3"].Unlocked);
+        Assert.False(result.Unlocks["ACH_4"].Unlocked);
+        Assert.Equal("Third", Assert.Single(result.Schema!, i => i.Id == "ACH_3").Name);
+    }
+
+    [Fact]
+    public void Uplay_keys_map_to_steam_ids_by_their_trailing_number()
+    {
+        var unlocks = new Dictionary<string, AchievementUnlockState>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["AC4R_12"] = new(true, 5),
+        };
+        List<AchievementItem> steam = [new() { Id = "ACHIEVEMENT_12" }, new() { Id = "ACHIEVEMENT_2" }];
+
+        var mapped = UplayEmulatorAchievements.MapToSteamIds(unlocks, steam);
+
+        Assert.NotNull(mapped);
+        Assert.True(mapped["ACHIEVEMENT_12"].Unlocked);
+        Assert.Null(UplayEmulatorAchievements.MapToSteamIds(unlocks, [new() { Id = "FIRST_BLOOD" }]));
+    }
+
+    [Fact]
+    public void Steam_schema_for_game_parses_names_and_hidden()
+    {
+        var items = SteamSchemaService.ParseSchemaForGame("""
+            {"game":{"availableGameStats":{"achievements":[
+              {"name":"ACH_A","displayName":"First","description":"Do it","hidden":0},
+              {"name":"ACH_B","displayName":"Secret","hidden":1}]}}}
+            """);
+
+        Assert.NotNull(items);
+        Assert.Equal(2, items.Count);
+        Assert.Equal("First", items[0].Name);
+        Assert.True(items[1].Hidden);
+    }
+
+    [Fact]
+    public void Community_page_rows_pair_with_global_percentages()
+    {
+        const string html = """
+            <div class="achieveRow "><div class="achieveTxtHolder"><div class="achievePercent">80.5%</div>
+            <div class="achieveTxt"><h3>Easy One</h3><h5>Start the game</h5></div></div></div>
+            <div class="achieveRow "><div class="achieveTxtHolder"><div class="achievePercent">3.1%</div>
+            <div class="achieveTxt"><h3>Hard &amp; Rare</h3><h5>Finish everything</h5></div></div></div>
+            """;
+        var percents = SteamSchemaService.ParseGlobalPercentages("""
+            {"achievementpercentages":{"achievements":[{"name":"ACH_RARE","percent":"3.1"},{"name":"ACH_EASY","percent":80.5}]}}
+            """);
+
+        var items = SteamSchemaService.MatchPageToPercentages(percents, SteamSchemaService.ParseCommunityPage(html));
+
+        Assert.Equal("Easy One", Assert.Single(items, i => i.Id == "ACH_EASY").Name);
+        Assert.Equal("Hard & Rare", Assert.Single(items, i => i.Id == "ACH_RARE").Name);
+    }
+
+    [Fact]
+    public void Store_search_accepts_only_an_exact_title_match()
+    {
+        const string json = """
+            {"total":2,"items":[
+              {"id":242050,"name":"Assassin's Creed® IV Black Flag™"},
+              {"id":3751950,"name":"Assassin's Creed Black Flag Resynced"}]}
+            """;
+        var key = SteamSchemaService.NormalizeTitle("Assassins Creed Black Flag Resynced");
+
+        Assert.Equal("3751950", SteamSchemaService.MatchStoreSearch(json, key));
+        Assert.Null(SteamSchemaService.MatchStoreSearch(json, SteamSchemaService.NormalizeTitle("Black Flag")));
+    }
+
+    [Fact]
+    public void Repack_folder_names_become_candidate_titles()
+    {
+        var game = new GameEntry(StoreKind.Manual, "x", "ACBlackFlag", Path.Combine(_temp, "Assassin's Creed Black Flag Resynced-3677", "voices38"), "x.exe");
+
+        var titles = AchievementService.CandidateTitles(game);
+
+        Assert.Contains("Assassin's Creed Black Flag Resynced", titles);
+    }
 }

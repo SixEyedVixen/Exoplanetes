@@ -266,6 +266,10 @@ internal static partial class AchievementWatcherService
         AddIfExists(Path.Combine(appData, "RLE"), "RLE", true);
         AddIfExists(Path.Combine(appData, ".1911"), "Razor1911", true);
         AddIfExists(Path.Combine(appData, "CreamAPI"), "CreamAPI", true);
+        foreach (var uplayRoot in UplayEmulatorAchievements.DefaultSaveRoots())
+        {
+            AddIfExists(uplayRoot, UplayEmulatorAchievements.SourceName, true);
+        }
 
         var steamRoot = GameUtilitiesService.FindSteamRoot();
         if (!string.IsNullOrEmpty(steamRoot))
@@ -284,6 +288,19 @@ internal static partial class AchievementWatcherService
         if (!Directory.Exists(installDir))
         {
             return;
+        }
+
+        // Uplay emulator save folders named in the game's upc_r2.ini (SavePath / AchSavePath).
+        if (UplayEmulatorAchievements.FindConfig(installDir) is { } uplayConfig)
+        {
+            var defaults = UplayEmulatorAchievements.DefaultSaveRoots().ToList();
+            foreach (var dir in uplayConfig.SaveBases.Append(uplayConfig.AchievementDir))
+            {
+                if (dir is not null && !defaults.Contains(dir, StringComparer.OrdinalIgnoreCase) && Directory.Exists(dir))
+                {
+                    TryAddWatcherLocked(dir, UplayEmulatorAchievements.SourceName, recursive: true, enableImmediately, addedWatchers);
+                }
+            }
         }
 
         // Portable Goldberg / GSE save folders (local_save.txt / local_save_path) inside or next to the game folder.
@@ -552,18 +569,36 @@ internal static partial class AchievementWatcherService
             }
 
             var steamRoot = GameUtilitiesService.FindSteamRoot();
-            var (appId, matchedGame, resolvedSource) = ResolveContextForFile(filePath, sourceHint);
-            if (string.IsNullOrWhiteSpace(appId))
+            string? appId;
+            GameEntry? matchedGame;
+            GameAchievementSnapshot? snapshot;
+            if (string.Equals(sourceHint, UplayEmulatorAchievements.SourceName, StringComparison.Ordinal))
             {
-                return;
-            }
+                // Uplay emulator folders are named by Ubisoft app id, so the game is found by its ini instead.
+                matchedGame = FindUplayGameForFile(filePath);
+                if (matchedGame is null)
+                {
+                    return;
+                }
 
-            var snapshot = AchievementService.BuildSnapshotFromLocalFile(
-                filePath,
-                resolvedSource,
-                appId,
-                matchedGame?.InstallDir,
-                steamRoot);
+                appId = AchievementService.ResolveAppId(matchedGame) ?? matchedGame.SourceId;
+                snapshot = AchievementService.LoadLocalSnapshot(matchedGame, steamRoot);
+            }
+            else
+            {
+                (appId, matchedGame, var resolvedSource) = ResolveContextForFile(filePath, sourceHint);
+                if (string.IsNullOrWhiteSpace(appId))
+                {
+                    return;
+                }
+
+                snapshot = AchievementService.BuildSnapshotFromLocalFile(
+                    filePath,
+                    resolvedSource,
+                    appId,
+                    matchedGame?.InstallDir,
+                    steamRoot);
+            }
 
             if (snapshot is null || snapshot.Items.Count == 0)
             {
@@ -718,6 +753,31 @@ internal static partial class AchievementWatcherService
                 settings.LiveAlertsBridgePort,
                 cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private static GameEntry? FindUplayGameForFile(string filePath)
+    {
+        foreach (var game in LibraryCacheStore.Read())
+        {
+            if (game.Store.IsEmulator())
+            {
+                continue;
+            }
+
+            var config = UplayEmulatorAchievements.FindConfig(game.InstallDir);
+            if (config is null)
+            {
+                continue;
+            }
+
+            var chosen = UplayEmulatorAchievements.Load(game.InstallDir)?.FilePath;
+            if (chosen is not null && string.Equals(Path.GetFullPath(chosen), filePath, StringComparison.OrdinalIgnoreCase))
+            {
+                return game;
+            }
+        }
+
+        return null;
     }
 
     private static (string? AppId, GameEntry? Game, string SourceName) ResolveContextForFile(

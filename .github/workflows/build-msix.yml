@@ -31,12 +31,23 @@ jobs:
           dotnet test --project Exoplanetes.Tests/Exoplanetes.Tests.csproj -c Release -p:Platform=x64
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Set package version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          # The extension's package version (shown by Command Palette) follows the tag: v1.2.3 -> 1.2.3.0.
+          $packageVersion = "$($env:GITHUB_REF_NAME.Substring(1)).0"
+          $manifest = 'Exoplanetes/Package.appxmanifest'
+          (Get-Content $manifest -Raw) -replace '(<Identity[^>]*?\sVersion=")[^"]+(")', "`${1}$packageVersion`${2}" |
+            Set-Content $manifest -NoNewline -Encoding utf8
+          "AppxPackageVersion=$packageVersion" >> $env:GITHUB_ENV
+
       - name: Build x64 MSIX
         shell: pwsh
         run: |
           # On a v* tag the release version (used by the update check) comes from the tag; otherwise the csproj default.
           $versionArg = @()
-          if ($env:GITHUB_REF -like 'refs/tags/v*') { $versionArg = @("-p:Version=$($env:GITHUB_REF_NAME.Substring(1))") }
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $versionArg = @("-p:Version=$($env:GITHUB_REF_NAME.Substring(1))", "-p:AppxPackageVersion=$($env:GITHUB_REF_NAME.Substring(1)).0") }
           dotnet build Exoplanetes/Exoplanetes.csproj `
             -c Release `
             @versionArg `
@@ -53,7 +64,7 @@ jobs:
         shell: pwsh
         run: |
           $versionArg = @()
-          if ($env:GITHUB_REF -like 'refs/tags/v*') { $versionArg = @("-p:Version=$($env:GITHUB_REF_NAME.Substring(1))") }
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $versionArg = @("-p:Version=$($env:GITHUB_REF_NAME.Substring(1))", "-p:AppxPackageVersion=$($env:GITHUB_REF_NAME.Substring(1)).0") }
           dotnet build Exoplanetes/Exoplanetes.csproj `
             -c Release `
             @versionArg `

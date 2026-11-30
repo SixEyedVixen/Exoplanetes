@@ -259,8 +259,42 @@ internal static partial class AchievementService
             }
         }
 
-        // Steam Web fallback: only here (a library scan), only with a saved key, and only once per game.
         var apiKey = settings.SteamWebApiKey;
+
+        // Hand-added games with no Steam app id: look the title up once on Steam's public store search.
+        var noAppId = games.Where(g => g.Store is StoreKind.Manual or StoreKind.Local && string.IsNullOrWhiteSpace(ResolveSteamAppId(g))).ToList();
+        if (noAppId.Count > 0)
+        {
+            SteamSchemaService.DetectMissingAppIds([.. noAppId.SelectMany(CandidateTitles)]);
+            foreach (var game in noAppId)
+            {
+                var appId = ResolveSteamAppId(game);
+                if (!string.IsNullOrWhiteSpace(appId))
+                {
+                    var snapshot = LoadLocalPcAchievements(game, steamRoot);
+                    Record(game, snapshot);
+                    if ((snapshot is null || snapshot.UnlockedCount == 0) && !SteamWebAchievementsService.HasCached(appId))
+                    {
+                        webCandidates.Add((game, appId));
+                    }
+                }
+            }
+        }
+
+        // Games with nothing unlocked and no achievement list on disk: fetch the Steam list once (no key needed).
+        var needSchema = webCandidates
+            .Where(c => LoadSchemaForApp(c.AppId, c.Game.InstallDir, steamRoot) is null)
+            .ToList();
+        if (needSchema.Count > 0)
+        {
+            SteamSchemaService.FetchMissingSchemas([.. needSchema.Select(c => c.AppId)], apiKey);
+            foreach (var (game, _) in needSchema)
+            {
+                Record(game, LoadLocalPcAchievements(game, steamRoot));
+            }
+        }
+
+        // Steam Web fallback: only here (a library scan), only with a saved key, and only once per game.
         if (webCandidates.Count > 0 && !string.IsNullOrWhiteSpace(apiKey))
         {
             var steamId = SteamLifecycle.GetCurrentSteamId64();
@@ -337,7 +371,8 @@ internal static partial class AchievementService
     {
         return LoadSchemaFromSteamSettings(installDir ?? string.Empty)
             ?? LoadSchemaFromAchievementWatcher(appId)
-            ?? LoadSchemaFromSteamBinaryVdf(steamRoot, appId);
+            ?? LoadSchemaFromSteamBinaryVdf(steamRoot, appId)
+            ?? SteamSchemaService.ReadCachedSchema(appId);
     }
 
     public static GameAchievementSnapshot? BuildSnapshotFromLocalFile(
@@ -428,12 +463,18 @@ internal static partial class AchievementService
     public static GameAchievementSnapshot? LoadLocalSnapshot(GameEntry game, string? steamRoot)
         => LoadLocalPcAchievements(game, steamRoot);
 
+    /// <summary>The Steam app id used for a game's achievements (store id, override, game files, or detected).</summary>
+    public static string? ResolveAppId(GameEntry game) => ResolveSteamAppId(game);
+
     private static GameAchievementSnapshot? LoadLocalPcAchievements(GameEntry game, string? steamRoot)
     {
         var appId = ResolveSteamAppId(game);
+
+        // Ubisoft games on a Uplay emulator (voices38 and other Goldberg-based builds).
+        var uplay = UplayEmulatorAchievements.Load(game.InstallDir);
         if (string.IsNullOrWhiteSpace(appId))
         {
-            return null;
+            return uplay is null ? null : BuildUplaySnapshot(uplay, null);
         }
 
         // 1) Load schema definitions first (needed by CRC32-indexed formats such as SmartSteamEmu stats.bin)
@@ -443,6 +484,28 @@ internal static partial class AchievementService
         //    can no longer hide newer unlocks stored in another.
         var combined = new Dictionary<string, AchievementUnlockState>(StringComparer.OrdinalIgnoreCase);
         var sources = new List<string>();
+
+        if (uplay is not null)
+        {
+            if (uplay.Unlocks.Count > 0)
+            {
+                var mapped = schemaItems is { Count: > 0 }
+                    ? UplayEmulatorAchievements.MapToSteamIds(uplay.Unlocks, schemaItems)
+                    : null;
+                if (mapped is null && schemaItems is not { Count: > 0 })
+                {
+                    schemaItems = uplay.Schema;
+                }
+
+                CombineUnlocks(combined, mapped ?? uplay.Unlocks);
+                sources.Add(UplayEmulatorAchievements.SourceName);
+            }
+            else
+            {
+                schemaItems ??= uplay.Schema;
+            }
+        }
+
         foreach (var (source, unlocks) in FindSteamEmuUnlocks(appId, game.InstallDir, schemaItems))
         {
             CombineUnlocks(combined, unlocks);
@@ -500,6 +563,12 @@ internal static partial class AchievementService
                 return BuildSnapshot(SteamWebAchievementsService.SourceName, MergeSchemaAndUnlocks(webSnapshot.Items, combined));
             }
 
+            // Nothing unlocked yet on a Uplay emulator game: still show the full list, all locked.
+            if (uplay is not null && schemaItems is { Count: > 0 })
+            {
+                return BuildSnapshot(UplayEmulatorAchievements.SourceName, MergeSchemaAndUnlocks(schemaItems, combined));
+            }
+
             return null;
         }
 
@@ -510,6 +579,12 @@ internal static partial class AchievementService
         }
 
         return BuildSnapshot(sources.Count > 0 ? string.Join(" + ", sources) : "Local", items);
+    }
+
+    private static GameAchievementSnapshot? BuildUplaySnapshot(UplayEmulatorAchievements.Result uplay, List<AchievementItem>? schema)
+    {
+        var items = MergeSchemaAndUnlocks(schema ?? uplay.Schema, uplay.Unlocks);
+        return items.Count == 0 ? null : BuildSnapshot(UplayEmulatorAchievements.SourceName, items);
     }
 
     private static GameAchievementSnapshot BuildSnapshot(string source, List<AchievementItem> items) => new()
@@ -590,7 +665,7 @@ internal static partial class AchievementService
 
         if (string.IsNullOrWhiteSpace(game.InstallDir) || !Directory.Exists(game.InstallDir))
         {
-            return null;
+            return DetectedAppIdFor(game);
         }
 
         // Common files placed by Goldberg, GSE, Nemirtingas, RUNE, CODEX, and standalone builds
@@ -672,8 +747,44 @@ internal static partial class AchievementService
             }
         }
 
-        return null;
+        return DetectedAppIdFor(game);
     }
+
+    /// <summary>Titles a hand-added game might be listed under on Steam: its title and its folder names.</summary>
+    internal static List<string> CandidateTitles(GameEntry game)
+    {
+        var titles = new List<string>();
+        if (!string.IsNullOrWhiteSpace(game.Title))
+        {
+            titles.Add(game.Title);
+        }
+
+        if (!string.IsNullOrWhiteSpace(game.InstallDir))
+        {
+            var dir = game.InstallDir.TrimEnd('\\', '/');
+            for (int i = 0; i < 2 && !string.IsNullOrEmpty(dir); i++)
+            {
+                // "Game Name-3677" (repack ids) -> "Game Name"
+                var name = TrailingRepackIdRegex().Replace(Path.GetFileName(dir), string.Empty).Trim();
+                if (name.Length > 3)
+                {
+                    titles.Add(name);
+                }
+
+                dir = Path.GetDirectoryName(dir) ?? string.Empty;
+            }
+        }
+
+        return titles;
+    }
+
+    private static string? DetectedAppIdFor(GameEntry game) =>
+        game.Store is StoreKind.Manual or StoreKind.Local
+            ? SteamSchemaService.ReadDetectedAppId(CandidateTitles(game))
+            : null;
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"[-_ ]+\d+$", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex TrailingRepackIdRegex();
 
     private static List<(string SourceName, Dictionary<string, AchievementUnlockState> Unlocks)> FindSteamEmuUnlocks(
         string appId,
