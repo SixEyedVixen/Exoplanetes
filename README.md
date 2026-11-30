@@ -1,6 +1,6 @@
 # Exoplanetes
 
-A fast, lightweight, keyboard-first game launcher extension for **Microsoft PowerToys Command Palette** (`Win + Alt + Space`). Search and launch **Steam**, **Epic Games**, **GOG Galaxy**, **Xbox / PC Game Pass**, **Quiver / RecompLauncher**, **8 Console & Handheld Emulators (direct ROM launch)**, **custom local folders**, and **manually added game files** from one unified list—with sub-millisecond typing latency, zero automatic drive scanning, and under 25 MB idle memory.
+A fast, lightweight, keyboard-first game launcher extension for **Microsoft PowerToys Command Palette** (`Win + Alt + Space`). Search and launch **Steam**, **Epic Games**, **GOG Galaxy**, **Xbox / PC Game Pass**, **Quiver / RecompLauncher**, **13 Console & Handheld Emulators (direct ROM launch)**, **custom local folders**, and **manually added game files** from one unified list—with sub-millisecond typing latency, zero automatic drive scanning, and under 25 MB idle memory.
 
 ## Features
 
