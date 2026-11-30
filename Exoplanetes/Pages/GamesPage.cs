@@ -1051,7 +1051,7 @@ internal sealed partial class LaunchGameCommand : InvokableCommand
             return CommandResult.Dismiss();
         }
 
-        var (ok, error, recordedUnix) = GameScanner.Launch(
+        var (ok, error, recordedUnix, notice) = GameScanner.Launch(
             _game,
             trackPlaytimeSession: _settings.TrackPlaytimeSessions,
             onSessionRecorded: _onSessionRecorded,
@@ -1065,7 +1065,7 @@ internal sealed partial class LaunchGameCommand : InvokableCommand
         }
 
         _onLaunched(_game, recordedUnix);
-        return CommandResult.Dismiss();
+        return string.IsNullOrEmpty(notice) ? CommandResult.Dismiss() : CommandResult.ShowToast(notice);
     }
 }
 

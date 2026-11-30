@@ -367,7 +367,7 @@ internal static class GameScanner
         return results;
     }
 
-    public static (bool Ok, string? Error, long RecordedUnix) Launch(
+    public static (bool Ok, string? Error, long RecordedUnix, string? Notice) Launch(
         GameEntry game,
         bool trackPlaytimeSession = true,
         Action<GameEntry, long, long>? onSessionRecorded = null,
@@ -375,20 +375,21 @@ internal static class GameScanner
         EpicLaunchMode epicLaunchMode = EpicLaunchMode.Silent)
     {
         bool closeSteamAfter = game.Store == StoreKind.Steam && steamLaunchMode == SteamLaunchMode.SilentCloseAfter;
+        string? notice = null;
         try
         {
             ProcessStartInfo psi;
 
             if (game.Store == StoreKind.Steam && !game.IsInstalled)
             {
-                return (false, "This game is not installed. Use Install to open Steam's install dialog.", 0);
+                return (false, "This game is not installed. Use Install to open Steam's install dialog.", 0, null);
             }
 
             if (game.Store.IsEmulator())
             {
                 if (!File.Exists(game.LaunchTarget))
                 {
-                    return (false, $"Emulator executable not found: {game.LaunchTarget}", 0);
+                    return (false, $"Emulator executable not found: {game.LaunchTarget}", 0, null);
                 }
 
                 var romToCheck = game.RomPath ?? string.Empty;
@@ -398,13 +399,13 @@ internal static class GameScanner
 
                 if (!string.IsNullOrWhiteSpace(physicalRom) && !File.Exists(physicalRom))
                 {
-                    return (false, $"ROM file not found: {physicalRom}", 0);
+                    return (false, $"ROM file not found: {physicalRom}", 0, null);
                 }
 
                 var builtPsi = EmulatorScanner.BuildDirectLaunchProcessStartInfo(game);
                 if (builtPsi is null)
                 {
-                    return (false, "Could not build direct emulator launch command.", 0);
+                    return (false, "Could not build direct emulator launch command.", 0, null);
                 }
                 psi = builtPsi;
             }
@@ -412,13 +413,13 @@ internal static class GameScanner
             {
                 if (!string.IsNullOrEmpty(game.InstallDir) && !Directory.Exists(game.InstallDir))
                 {
-                    return (false, $"Install folder not found: {game.InstallDir}", 0);
+                    return (false, $"Install folder not found: {game.InstallDir}", 0, null);
                 }
 
                 bool isFileTarget = game.Store is StoreKind.Local or StoreKind.Manual or StoreKind.Gog or StoreKind.Quiver;
                 if (isFileTarget && !File.Exists(game.LaunchTarget))
                 {
-                    return (false, $"Game executable or shortcut not found: {game.LaunchTarget}", 0);
+                    return (false, $"Game executable or shortcut not found: {game.LaunchTarget}", 0, null);
                 }
 
                 var target = game.LaunchTarget;
@@ -456,6 +457,12 @@ internal static class GameScanner
                     {
                         // Steam was closed: this launch starts it, so Exoplanetes may close it again afterwards.
                         SteamLifecycle.MarkStartingSteam();
+                    }
+                    else if (closeSteamAfter && !SteamLifecycle.OwnsRunningSteam())
+                    {
+                        // By design only a Steam that Exoplanetes started is closed again.
+                        SteamLifecycleLog.Write($"Launching {game.SourceId}: Steam (pid {SteamLifecycle.GetSteamPid()}) was already running, it stays open");
+                        notice = "Steam was already running, so it stays open after you play. Close-after only applies when Exoplanetes starts Steam (turn off \"Run Steam when my computer starts\" in Steam's settings to use it after every boot).";
                     }
                 }
                 else if (game.Store == StoreKind.Steam && !string.IsNullOrEmpty(args))
@@ -519,15 +526,15 @@ internal static class GameScanner
                 startedProcess?.Dispose();
             }
 
-            return (true, null, recorded);
+            return (true, null, recorded, notice);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
-            return (false, "Administrator elevation (UAC) was cancelled.", 0);
+            return (false, "Administrator elevation (UAC) was cancelled.", 0, null);
         }
         catch (Exception ex)
         {
-            return (false, ex.Message, 0);
+            return (false, ex.Message, 0, null);
         }
     }
 

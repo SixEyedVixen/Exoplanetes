@@ -30,8 +30,14 @@ internal static partial class SessionTracker
     // After the tracked process exits, how long to look for the next one (bootstrapper -> anti-cheat -> game client).
     private static readonly TimeSpan FollowOnWindow = TimeSpan.FromSeconds(15);
 
-    private static readonly ConcurrentDictionary<string, byte> ActiveSessions =
+    private static readonly ConcurrentDictionary<string, SessionState> ActiveSessions =
         new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>One tracked session per game. A repeat launch while it runs can still ask for close-after.</summary>
+    private sealed class SessionState
+    {
+        public volatile bool CloseSteamAfter;
+    }
 
     public static void TrackLaunch(
         GameEntry game,
@@ -41,13 +47,38 @@ internal static partial class SessionTracker
         bool recordSession = true,
         bool closeSteamAfter = false)
     {
-        if (!ActiveSessions.TryAdd(game.HistoryKey, 0))
+        var state = new SessionState { CloseSteamAfter = closeSteamAfter };
+        if (!ActiveSessions.TryAdd(game.HistoryKey, state))
         {
+            // Launched again while the first launch is still tracked (double launch, or a normal steam:// launch
+            // followed by a silent one): the running tracker handles it, and inherits close-after.
+            if (closeSteamAfter && ActiveSessions.TryGetValue(game.HistoryKey, out var existing))
+            {
+                existing.CloseSteamAfter = true;
+            }
+
+            if (game.Store == StoreKind.Steam)
+            {
+                SteamLifecycleLog.Write($"{game.Title} ({game.SourceId}) launched again while already tracked; close-after {(closeSteamAfter ? "passed to" : "left as is on")} the running session");
+            }
+
             launchedProcess?.Dispose();
             return;
         }
 
-        RetroAchievementsLiveService.Start(game, AchievementWatcherService.CurrentSettings);
+        if (game.Store == StoreKind.Steam)
+        {
+            SteamLifecycleLog.Write($"Tracking {game.Title} ({game.SourceId}); close Steam after: {closeSteamAfter}");
+        }
+
+        try
+        {
+            RetroAchievementsLiveService.Start(game, AchievementWatcherService.CurrentSettings);
+        }
+        catch
+        {
+            // Live alerts are optional; tracking (and close-after) must still run.
+        }
 
         _ = Task.Run(async () =>
         {
@@ -85,7 +116,13 @@ internal static partial class SessionTracker
                     && SteamLifecycle.IsNumericAppId(game.SourceId))
                 {
                     // Steam games: Steam's own Running flag decides when the session starts and ends.
-                    if (await WaitForSteamAppStartAsync(game.SourceId).ConfigureAwait(false))
+                    var appStarted = await WaitForSteamAppStartAsync(game.SourceId).ConfigureAwait(false);
+                    if (!appStarted)
+                    {
+                        SteamLifecycleLog.Write($"App {game.SourceId} never showed as running in Steam; not closing Steam");
+                    }
+
+                    if (appStarted)
                     {
                         steamAppRan = true;
                         SteamLifecycle.ConfirmOwnership();
@@ -153,23 +190,45 @@ internal static partial class SessionTracker
                     sessionRecorded = true;
                 }
             }
-            catch
+            catch (Exception ex)
             {
                 // Playtime tracking must never crash the extension host.
+                if (game.Store == StoreKind.Steam)
+                {
+                    SteamLifecycleLog.Write($"Session tracking for {game.SourceId} failed: {ex.Message}");
+                }
             }
             finally
             {
                 ActiveSessions.TryRemove(game.HistoryKey, out _);
-                RetroAchievementsLiveService.Stop(game);
-                // Game closed (or never found): live-alerts hides its Achievements tab.
-                AchievementWatcherService.NotifyLiveAlertsGameEvent(game, "stop");
+
+                // Each step on its own: one failing must not skip the backup or the Steam shutdown.
+                try
+                {
+                    RetroAchievementsLiveService.Stop(game);
+                }
+                catch
+                {
+                    // Best effort.
+                }
+
+                try
+                {
+                    // Game closed (or never found): live-alerts hides its Achievements tab.
+                    AchievementWatcherService.NotifyLiveAlertsGameEvent(game, "stop");
+                }
+                catch
+                {
+                    // Best effort.
+                }
+
                 if (sessionRecorded)
                 {
                     // Before any Steam shutdown, so closing Steam never delays or races the backup.
                     TryAutoBackupAfterSession(game, sessionStartUnix);
                 }
 
-                if (closeSteamAfter && steamAppRan)
+                if (state.CloseSteamAfter && steamAppRan)
                 {
                     await SteamLifecycle.CloseOwnedSteamAfterSessionAsync(game.SourceId).ConfigureAwait(false);
                 }

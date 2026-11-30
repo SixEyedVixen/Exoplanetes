@@ -96,6 +96,37 @@ internal static class SteamLifecycle
         }
     }
 
+    /// <summary>
+    /// The first app Steam flags as running (Apps\{id}\Running = 1), or null. Unlike RunningAppID this is cleared per
+    /// app when its processes exit, so a stale RunningAppID can't keep Steam open after the last game closed.
+    /// </summary>
+    public static string? FindRunningApp()
+    {
+        try
+        {
+            using var apps = Registry.CurrentUser.OpenSubKey(SteamKeyPath + @"\Apps");
+            if (apps is null)
+            {
+                return null;
+            }
+
+            foreach (var name in apps.GetSubKeyNames())
+            {
+                using var app = apps.OpenSubKey(name);
+                if (ReadInt(app, "Running") == 1)
+                {
+                    return name;
+                }
+            }
+        }
+        catch
+        {
+            // Treat as nothing running.
+        }
+
+        return null;
+    }
+
     public static bool IsNumericAppId(string? appId) =>
         !string.IsNullOrWhiteSpace(appId) && appId.All(char.IsAsciiDigit);
 
@@ -126,10 +157,12 @@ internal static class SteamLifecycle
                 using var view = _ownershipMap.CreateViewAccessor(0, OwnershipMapSize);
                 view.Write(0, 0); // pid: pending
                 view.Write(8, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+                SteamLifecycleLog.Write("Steam was closed: cold-starting it, ownership pending");
             }
-            catch
+            catch (Exception ex)
             {
                 // Without the marker Steam is simply left running.
+                SteamLifecycleLog.Write("Could not create the ownership marker: " + ex.Message);
             }
         }
     }
@@ -144,24 +177,33 @@ internal static class SteamLifecycle
         {
             if (!TryOpenMarkerLocked())
             {
+                SteamLifecycleLog.Write("Game running; no ownership marker (Steam was already running, or Exoplanetes restarted)");
                 return;
             }
 
             try
             {
                 using var view = _ownershipMap!.CreateViewAccessor(0, OwnershipMapSize);
-                if (view.ReadInt32(0) == 0)
+                var marked = view.ReadInt32(0);
+                if (marked == 0)
                 {
                     var pid = GetSteamPid();
                     if (pid > 0)
                     {
                         view.Write(0, pid);
                     }
+
+                    SteamLifecycleLog.Write($"Game running; Steam pid {pid} recorded as started by Exoplanetes");
+                }
+                else
+                {
+                    SteamLifecycleLog.Write($"Game running; ownership marker already {marked} (Steam pid now {GetSteamPid()})");
                 }
             }
-            catch
+            catch (Exception ex)
             {
                 // Ignore; ownership just stays pending.
+                SteamLifecycleLog.Write("Could not confirm ownership: " + ex.Message);
             }
         }
     }
@@ -298,17 +340,20 @@ internal static class SteamLifecycle
 
         try
         {
-            using var process = Process.Start(new ProcessStartInfo
+            var psi = new ProcessStartInfo
             {
                 FileName = steamExe,
                 Arguments = "-shutdown",
                 UseShellExecute = false,
                 WorkingDirectory = steamRoot,
-            });
+            };
+            psi.Environment.Remove("NoDefaultCurrentDirectoryInExePath");
+            using var process = Process.Start(psi);
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            SteamLifecycleLog.Write("steam.exe -shutdown failed to start: " + ex.Message);
             return false;
         }
     }
@@ -336,9 +381,14 @@ internal static class SteamLifecycle
     {
         try
         {
+            SteamLifecycleLog.Write($"App {appId} session ended; checking whether to close Steam");
             if (!OwnsRunningSteam())
             {
-                if (!IsSteamRunning())
+                var steamPid = GetSteamPid();
+                SteamLifecycleLog.Write(steamPid > 0
+                    ? $"Leaving Steam open: running Steam (pid {steamPid}) was not started by Exoplanetes"
+                    : "Steam is not running any more; nothing to close");
+                if (steamPid <= 0)
                 {
                     ReleaseOwnership();
                 }
@@ -352,39 +402,53 @@ internal static class SteamLifecycle
                 await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
             }
 
-            if (IsAppRunning(appId) || GetRunningAppId() != 0)
+            if (FindRunningApp() is { } stillRunning)
             {
-                return; // Still playing this or another game: leave Steam alone.
+                // Still playing this or another game: leave Steam alone.
+                SteamLifecycleLog.Write($"Leaving Steam open: app {stillRunning} is still running (RunningAppID {GetRunningAppId()})");
+                return;
             }
 
             await WaitForCloudQuietAsync(appId).ConfigureAwait(false);
 
-            if (!OwnsRunningSteam() || GetRunningAppId() != 0)
+            if (!OwnsRunningSteam())
             {
+                SteamLifecycleLog.Write("Leaving Steam open: ownership changed while waiting for cloud sync");
+                return;
+            }
+
+            if (FindRunningApp() is { } startedMeanwhile)
+            {
+                SteamLifecycleLog.Write($"Leaving Steam open: app {startedMeanwhile} started while waiting for cloud sync");
                 return;
             }
 
             if (!RequestShutdown())
             {
+                SteamLifecycleLog.Write("Leaving Steam open: steam.exe not found");
                 return;
             }
 
+            SteamLifecycleLog.Write($"Sent steam.exe -shutdown (Steam pid {GetSteamPid()})");
             for (int i = 0; i < 30; i++)
             {
                 await Task.Delay(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
                 if (!IsSteamRunning())
                 {
+                    SteamLifecycleLog.Write($"Steam exited {(i + 1) * 2} s after -shutdown");
                     ReleaseOwnership();
                     return;
                 }
             }
 
+            SteamLifecycleLog.Write("Steam still running 60 s after -shutdown (downloading or syncing?); left it");
             new Microsoft.CommandPalette.Extensions.Toolkit.ToastStatusMessage(
                 "Steam is still open a minute after the game closed (it may be downloading or syncing). Exoplanetes left it running.").Show();
         }
-        catch
+        catch (Exception ex)
         {
             // Closing Steam is best effort and must never crash the extension host.
+            SteamLifecycleLog.Write("Close-after failed: " + ex);
         }
     }
 
