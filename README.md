@@ -57,6 +57,16 @@ A fast, lightweight, keyboard-first game launcher extension for **Microsoft Powe
   - Pin favorites to the top (`Ctrl + P`).
   - Match titles by prefix, words, acronyms (`bg3`, `cp77`, `cs2`, `gtav`), fuzzy subsequences, or quick filter prefixes (`steam:`, `epic:`, `gog:`, `xbox:`, `quiver:`, `recomp:`, `emu:`, `rom:`, `retroarch:`, `dolphin:`, `pcsx2:`, `ps2:`, `rpcs3:`, `ps3:`, `ppsspp:`, `psp:`, `ryujinx:`, `switch:`, `azahar:`, `3ds:`, `mgba:`, `gba:`, `duckstation:`, `ps1:`, `cemu:`, `wiiu:`, `xenia:`, `x360:`, `melonds:`, `nds:`, `shadps4:`, `ps4:`, `local:`, `manual:`, `pinned:`, `playing:`, `completed:`, `backlog:`, `onhold:`, `dropped:`, `ach:`, `near:`, `perfect:`, `installed:`, `uninstalled:`).
 
+## Updates
+
+Exoplanetes never checks for updates in the background. **Check for updates** (Command Palette settings, or the launcher's Settings window) is one of:
+
+- **Manual** (default): only when you choose **Check for Updates** in **More options** or in the launcher's tray menu.
+- **Once when opened**: one check when the extension is loaded or the launcher starts, at most once every 24 hours (the time of the last check is kept in `%LOCALAPPDATA%\Exoplanetes\update-check.json`).
+- **Off**: never; the commands are hidden.
+
+A check is a single request to `https://api.github.com/repos/SixEyedVixen/Exoplanetes/releases/latest`. When a newer version exists, Exoplanetes shows it with a link to its release page. A launcher installed with the setup program also offers **Update now**: it downloads `ExoplanetesLauncher-Setup-<x64|arm64>.exe` from that release, runs it silently, and the installer closes the launcher, updates it and starts it again. The portable launcher zip and the Command Palette extension only tell you about the update.
+
 ## Where Exoplanetes keeps its data
 
 Both the Command Palette extension and the standalone launcher use the same two folders:
@@ -137,7 +147,9 @@ Installing each one:
 Prefer not to use Command Palette? `Exoplanetes.Launcher` is a small tray app that opens the same Exoplanetes pages in its own window. It is built with WinUI 3, like Command Palette, and copies Command Palette's layout and styles: acrylic backdrop, search bar with back button and page icon, game list with icons and tags, details card, command bar with key hints, and the **More** menu (`Ctrl + K`) with its own search box. The PowerToys extension stays the main way to use Exoplanetes; the launcher is just an alternative.
 
 - Press `Ctrl + Alt + Space` (or click the tray icon) to open it. `Esc` goes back or hides it, `Enter` launches, `Ctrl + Enter` runs the item's second action, and every per-game shortcut (`Ctrl + P`, `Ctrl + E`, `Ctrl + R`, ...) works the same as in Command Palette.
-- Tray menu: **Start with Windows**, **Launcher settings** (change the hotkey or keep the window open when it loses focus in `%LOCALAPPDATA%\Exoplanetes\launcher.json`), and **Exit**.
+- Tray menu: **Open Exoplanetes**, **Start with Windows**, **Settings...**, **Check for updates** (unless turned off), **Update now** once a newer release is found, and **Exit**.
+- **Settings** (applied right away, no restart): the shortcut (click the box and press the new keys; if another app already uses it, Exoplanetes says so and keeps the old one), hide when the window loses focus, start with Windows, and the update check. They are saved in `%LOCALAPPDATA%\Exoplanetes\launcher.json`.
+- The launcher follows Windows' light or dark mode, also when you switch it while the launcher is running.
 - Unpackaged, with .NET and the Windows App SDK bundled into one `ExoplanetesLauncher.exe` (about 70 MB): no MSIX, no Developer Mode and nothing else to install.
 - The launcher and the Command Palette extension share one set of data: play history and playtime, pins and other per-game overrides, manually added games, the library cache, settings and saved API keys. See [Where Exoplanetes keeps its data](#where-exoplanetes-keeps-its-data).
 

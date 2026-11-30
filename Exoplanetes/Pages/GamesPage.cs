@@ -576,7 +576,7 @@ internal sealed partial class GamesPage : DynamicListPage
             items.Insert(0, new ListItem(new OpenUrlCommand(update.ReleaseUrl) { Name = "Open release page" })
             {
                 Title = $"Exoplanetes {UpdateChecker.FormatVersion(update.Version)} is available",
-                Subtitle = $"You have {UpdateChecker.FormatVersion(UpdateChecker.CurrentVersion)}. Enter opens the release page on GitHub (download the new .msixbundle or zip there).",
+                Subtitle = $"You have {UpdateChecker.FormatVersion(UpdateChecker.CurrentVersion)}. Enter opens the release page on GitHub." + (UpdateChecker.HostedByLauncher ? " An installed launcher can also use Update now in its tray menu." : " Download the new .msixbundle or zip there."),
                 Icon = new IconInfo(""),
                 Section = "Manage",
                 Tags = [new Tag("Update")],

@@ -28,6 +28,9 @@
     <!-- CommandPalette.Extensions.winmd is an out-of-process interface contract with no in-proc implementation DLL (avoids APPX1707) -->
     <AppxHarvestWinmdRegistration Condition="'$(AppxHarvestWinmdRegistration)' == '' and '$(EnableMsixTooling)' == 'true'">false</AppxHarvestWinmdRegistration>
 
+    <!-- Release version, shown and compared by the update check. CI passes -p:Version from the v* tag. -->
+    <Version Condition="'$(Version)' == ''">0.8.2</Version>
+
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
 

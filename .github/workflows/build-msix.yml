@@ -28,8 +28,12 @@ jobs:
       - name: Build x64 MSIX
         shell: pwsh
         run: |
+          # On a v* tag the release version (used by the update check) comes from the tag; otherwise the csproj default.
+          $versionArg = @()
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $versionArg = @("-p:Version=$($env:GITHUB_REF_NAME.Substring(1))") }
           dotnet build Exoplanetes/Exoplanetes.csproj `
             -c Release `
+            @versionArg `
             -p:Platform=x64 `
             -p:RuntimeIdentifier=win-x64 `
             -p:EnableMsixTooling=true `
@@ -42,8 +46,11 @@ jobs:
       - name: Build ARM64 MSIX
         shell: pwsh
         run: |
+          $versionArg = @()
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $versionArg = @("-p:Version=$($env:GITHUB_REF_NAME.Substring(1))") }
           dotnet build Exoplanetes/Exoplanetes.csproj `
             -c Release `
+            @versionArg `
             -p:Platform=ARM64 `
             -p:RuntimeIdentifier=win-arm64 `
             -p:EnableMsixTooling=true `
@@ -87,8 +94,11 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path BundleArtifacts | Out-Null
           foreach ($t in @(@{ Platform = 'x64'; Rid = 'win-x64'; Arch = 'x64' }, @{ Platform = 'ARM64'; Rid = 'win-arm64'; Arch = 'arm64' })) {
+            $versionArg = @()
+            if ($env:GITHUB_REF -like 'refs/tags/v*') { $versionArg = @("-p:Version=$($env:GITHUB_REF_NAME.Substring(1))") }
             dotnet publish Exoplanetes/Exoplanetes.csproj `
               -c Release `
+              @versionArg `
               -p:Platform=$($t.Platform) `
               -r $($t.Rid) `
               --self-contained true `

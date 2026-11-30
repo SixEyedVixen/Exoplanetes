@@ -57,6 +57,11 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 LicenseFile=..\LICENSE
+; Updates ("Update now" runs this setup with /VERYSILENT /SUPPRESSMSGBOXES /NORESTART): close any copy that still
+; holds the files (PrepareToInstall also stops the installed launcher), and start the new one from [Run] below
+; rather than through Restart Manager.
+CloseApplications=force
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -77,6 +82,7 @@ Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "{#RunValueName}"; ValueData: """{app}\{#AppExe}"" --hidden"; Tasks: startup; Flags: uninsdeletevalue
 
 [Run]
+; Without skipifsilent this also runs after a silent update, so the launcher comes back by itself.
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall
 
 [UninstallDelete]
